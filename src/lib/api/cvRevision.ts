@@ -1,6 +1,6 @@
 import { apiRequest, getAccessToken } from './client'
 import { API_BASE_URL } from '../config'
-import type { CvDecision, CvRevisionResponse } from '../../types/cvStructured'
+import type { CvDecision, CvRevisionResponse, CvStructured } from '../../types/cvStructured'
 
 export const getCvRevision = (analysisId: string, signal?: AbortSignal) =>
   apiRequest<CvRevisionResponse>(`/analysis/${analysisId}/cv-revision`, { signal })
@@ -11,24 +11,31 @@ export const saveCvDecisions = (analysisId: string, decisions: Record<string, Cv
     body: JSON.stringify({ decisions, templateId }),
   })
 
+export const saveCvDraft = (analysisId: string, draftStructured: CvStructured,
+  decisions: Record<string, CvDecision>, templateId: string, expectedVersion: number) =>
+  apiRequest<{ ok: true; draftVersion: number }>(`/analysis/${analysisId}/cv-revision/draft`, {
+    method: 'PUT',
+    body: JSON.stringify({ draftStructured, decisions, templateId, expectedVersion }),
+  })
+
 export const retryCvRevision = (analysisId: string) =>
   apiRequest<{ status: string }>(`/analysis/${analysisId}/cv-revision/retry`, { method: 'POST' })
 
-async function fetchDocx(analysisId: string) {
-  return fetch(`${API_BASE_URL}/analysis/${analysisId}/cv-revision.docx`, {
+async function fetchDocx(analysisId: string, draftVersion: number) {
+  return fetch(`${API_BASE_URL}/analysis/${analysisId}/cv-revision.docx?draftVersion=${draftVersion}`, {
     headers: { Authorization: `Bearer ${getAccessToken() ?? ''}` },
   })
 }
 
 /** apiRequest always parses JSON, so binary download uses fetch directly. */
-export async function downloadCvRevisionDocx(analysisId: string, fileName = 'CV-hoan-thien.docx') {
-  let res = await fetchDocx(analysisId)
+export async function downloadCvRevisionDocx(analysisId: string, draftVersion: number, fileName = 'CV-hoan-thien.docx') {
+  let res = await fetchDocx(analysisId, draftVersion)
   if (res.status === 401) {
     // Let apiRequest refresh the access token, then retry once.
     await getCvRevision(analysisId)
-    res = await fetchDocx(analysisId)
+    res = await fetchDocx(analysisId, draftVersion)
   }
-  if (!res.ok) throw new Error(res.status === 403 ? 'PLAN_REQUIRED' : 'DOWNLOAD_FAILED')
+  if (!res.ok) throw new Error(res.status === 409 ? 'DRAFT_VERSION_CONFLICT' : 'DOWNLOAD_FAILED')
   const unresolved = Number(res.headers.get('X-Unresolved-Placeholders') || 0)
   const url = URL.createObjectURL(await res.blob())
   const a = Object.assign(document.createElement('a'), { href: url, download: fileName })
