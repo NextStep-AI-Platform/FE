@@ -5,7 +5,9 @@ import CvRenderer from '../cv-builder/CvRenderer'
 import CvForm from '../cv-builder/CvForm'
 import { CV_TEMPLATES } from '../../data/cvTemplates'
 import { USE_API } from '../../lib/config'
-import { downloadCvRevisionDocx, getCvRevision, retryCvRevision, saveCvDraft } from '../../lib/api/cvRevision'
+import { getCvRevision, prepareBuiltinCvExport, retryCvRevision, saveCvDraft } from '../../lib/api/cvRevision'
+import type { CvExportArtifact, CvExportFormat } from '../../lib/cvExportArchive'
+import { canDownloadCvExport } from '../../lib/cvExportArchive'
 import { applyChanges, defaultDecisions, getPath, hasPlaceholder, keywordCoverage, normalizeCv, setPath } from '../../lib/cvStructured'
 import { ApiError } from '../../lib/api/client'
 import { useToast } from '../../contexts/ToastContext'
@@ -36,6 +38,17 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
   const [reloadKey, setReloadKey] = useState(0)
   const [timedOut, setTimedOut] = useState(false)
   const [downloading, setDownloading] = useState(false)
+  const [exportFormat, setExportFormat] = useState<CvExportFormat>('docx')
+  const [prepared, setPrepared] = useState<CvExportArtifact | null>(null)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [previewSeen, setPreviewSeen] = useState(false)
+
+  useEffect(() => {
+    if (!prepared) { setPreviewUrl(null); return }
+    const url = URL.createObjectURL(prepared.preview)
+    setPreviewUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [prepared])
 
   useEffect(() => {
     if (!USE_API) return
@@ -50,6 +63,8 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
       const normalized = r.originalStructured ? { ...r, originalStructured: normalizeCv(r.originalStructured) } : r
       setData(normalized)
       setTemplateId(r.templateId ?? 'ats-classic')
+      setPrepared(null)
+      setPreviewSeen(false)
       if (r.status === 'completed') {
         setDecisions(r.decisions ?? {})
         setDraftCv(normalizeCv(r.draftStructured ?? r.originalStructured))
@@ -134,7 +149,12 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
     )
   }
 
-  const markDirty = () => { editCounter.current += 1; setDirty(true) }
+  const markDirty = () => {
+    editCounter.current += 1
+    setDirty(true)
+    setPrepared(null)
+    setPreviewSeen(false)
+  }
   const decide = (cid: string, d: CvDecision) => {
     setDecisions(s => ({ ...s, [cid]: d }))
     if (USE_API && data.originalStructured) {
@@ -162,6 +182,8 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
     try {
       const saved = await saveCvDraft(analysisId, draftCv, decisions, templateId, draftVersion)
       setDraftVersion(saved.draftVersion)
+      setPrepared(null)
+      setPreviewSeen(false)
       if (editCounter.current === sequence) setDirty(false)
       toast.success('Đã lưu CV', 'Bản nháp đã được lưu trên máy chủ.')
     } catch (error) {
@@ -180,21 +202,34 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
     return d && d.state !== 'rejected' && hasPlaceholder(d.state === 'edited' ? d.value : c.after)
   })
 
-  const download = async () => {
-    if (!USE_API) { toast.info('Chế độ demo', 'Tải DOCX cần kết nối API. Bạn có thể dùng "In / Lưu PDF".'); return }
+  const prepareExport = async () => {
+    if (!USE_API) { toast.info('Chế độ demo', 'Xuất file cần kết nối API.'); return }
     setDownloading(true)
     try {
-      if (dirty || conflict || draftVersion === 0) { toast.error('Chưa thể tải', 'Hãy lưu bản nháp và xem trước trước khi tải.'); return }
-      const { unresolved: n } = await downloadCvRevisionDocx(analysisId, draftVersion)
-      if (n > 0) toast.warning('Đã bỏ nội dung chưa hoàn thiện', `${n} dòng còn "[Bổ sung nếu có...]" đã được loại khỏi file.`)
+      if (dirty || conflict || draftVersion === 0 || !templateId) {
+        toast.error('Chưa thể xuất', 'Hãy lưu bản nháp trước khi xem file xuất.'); return
+      }
+      const artifact = await prepareBuiltinCvExport(analysisId, templateId, draftVersion, exportFormat)
+      setPrepared(artifact)
+      setPreviewSeen(false)
     } catch (e) {
-      if (e instanceof Error && e.message === 'DRAFT_VERSION_CONFLICT') {
+      if (e instanceof ApiError && e.code === 'DRAFT_VERSION_CONFLICT') {
         setConflict(true)
-        toast.error('Bản nháp đã thay đổi', 'Tải lại bản mới nhất trước khi tải file.')
-      } else toast.error('Không tải được file', 'Vui lòng thử lại.')
+        toast.error('Bản nháp đã thay đổi', 'Tải lại bản mới nhất trước khi xuất file.')
+      } else toast.error('Không tạo được file', 'Vui lòng thử lại sau.')
     } finally {
       setDownloading(false)
     }
+  }
+  const downloadPrepared = () => {
+    if (!canDownloadCvExport(prepared, previewSeen, dirty, conflict, templateId, draftVersion, exportFormat) || !prepared) return
+    const url = URL.createObjectURL(prepared.final)
+    const link = Object.assign(document.createElement('a'), { href: url,
+      download: `CV-hoan-thien-${prepared.manifest.templateId}.${prepared.manifest.format}` })
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   return (
@@ -206,14 +241,18 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
             {CV_TEMPLATES.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
           {USE_API && <button type="button" onClick={() => setEditing(value => !value)} className="text-xs px-3 py-1.5 rounded-lg border border-ns text-ns-secondary">
-            {editing ? 'Xem trước' : 'Sửa toàn bộ CV'}
+            {editing ? 'Xem bản nháp' : 'Sửa toàn bộ CV'}
           </button>}
           {USE_API && <button type="button" onClick={() => void saveDraft()} disabled={!dirty || saving || conflict}
             className="text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white disabled:opacity-50">{saving ? 'Đang lưu…' : 'Lưu bản nháp'}</button>}
           {conflict && <button type="button" onClick={() => setReloadKey(k => k + 1)} className="text-xs text-orange-500 underline">Tải bản mới nhất</button>}
-          <button type="button" onClick={download} disabled={downloading}
+          {USE_API && <select value={exportFormat} onChange={e => { setExportFormat(e.target.value as CvExportFormat); setPrepared(null); setPreviewSeen(false) }}
+            className="input-field text-xs py-1.5 !w-auto" aria-label="Định dạng file xuất">
+            <option value="docx">DOCX</option><option value="pdf">PDF</option>
+          </select>}
+          <button type="button" onClick={prepareExport} disabled={downloading || (USE_API && (dirty || conflict || draftVersion === 0))}
             className="text-xs px-3 py-1.5 rounded-lg border border-ns text-ns-secondary hover:bg-ns-raised inline-flex items-center gap-1 cursor-pointer disabled:opacity-50">
-            {downloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Tải DOCX
+            {downloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Tạo file & xem trước
           </button>
           {!USE_API && <button type="button" onClick={() => window.print()}
             className="text-xs px-3 py-1.5 rounded-lg border border-ns text-ns-secondary hover:bg-ns-raised inline-flex items-center gap-1 cursor-pointer">
@@ -225,6 +264,20 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
             </span>
           )}
         </div>
+        {USE_API && prepared && previewUrl && <div className="bg-ns-card border border-ns rounded-xl p-4 space-y-3 no-print">
+          <p className="text-ns-primary text-sm font-medium">Xem trước PDF từ chính file xuất · bản nháp v{prepared.manifest.draftVersion}</p>
+          <iframe title="Xem trước CV xuất" src={previewUrl} className="w-full h-[65vh] bg-white rounded-lg" />
+          <a href={previewUrl} target="_blank" rel="noopener noreferrer" className="text-blue-400 text-xs underline">Mở bản xem trước trong tab mới</a>
+          <label className="flex gap-2 items-center text-sm text-ns-secondary">
+            <input type="checkbox" checked={previewSeen} onChange={e => setPreviewSeen(e.target.checked)} /> Tôi đã xem bản PDF này
+          </label>
+          <button type="button" onClick={downloadPrepared}
+            disabled={!canDownloadCvExport(prepared, previewSeen, dirty, conflict, templateId, draftVersion, exportFormat)}
+            className="btn-primary text-sm disabled:opacity-50">
+            Tải {prepared.manifest.format.toUpperCase()} đã xem trước
+          </button>
+        </div>}
+        {USE_API && !editing && !prepared && <p className="text-xs text-ns-faint">Hình CV dưới đây là bản nháp trên trình duyệt. Chọn “Tạo file & xem trước” để xem PDF từ file sẽ tải.</p>}
         {unresolved && (
           <p className="text-xs text-orange-500 flex items-center gap-1"><AlertCircle size={13} /> Còn nội dung "[Bổ sung nếu có...]" chưa sửa. Dòng đó sẽ bị bỏ khi tải về.</p>
         )}

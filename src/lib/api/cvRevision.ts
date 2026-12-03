@@ -1,5 +1,7 @@
-import { apiRequest, getAccessToken } from './client'
+import { ApiError, apiRequest, getAccessToken } from './client'
 import { API_BASE_URL } from '../config'
+import { parseCvExportArchive } from '../cvExportArchive'
+import type { CvExportFormat } from '../cvExportArchive'
 import type { CvDecision, CvRevisionResponse, CvStructured } from '../../types/cvStructured'
 
 export const getCvRevision = (analysisId: string, signal?: AbortSignal) =>
@@ -20,6 +22,31 @@ export const saveCvDraft = (analysisId: string, draftStructured: CvStructured,
 
 export const retryCvRevision = (analysisId: string) =>
   apiRequest<{ status: string }>(`/analysis/${analysisId}/cv-revision/retry`, { method: 'POST' })
+
+export async function prepareBuiltinCvExport(analysisId: string, templateId: string,
+  draftVersion: number, format: CvExportFormat) {
+  const body = new FormData()
+  body.set('layout', 'builtin')
+  body.set('format', format)
+  body.set('draftVersion', String(draftVersion))
+  body.set('templateId', templateId)
+  const url = `${API_BASE_URL}/analysis/${analysisId}/cv-revision/export`
+  const request = () => fetch(url, { method: 'POST', body,
+    headers: { Authorization: `Bearer ${getAccessToken() ?? ''}` } })
+  let response = await request()
+  if (response.status === 401) {
+    await getCvRevision(analysisId)
+    response = await request()
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}))
+    const detail = payload.detail
+    throw new ApiError(detail?.code ?? 'CV_EXPORT_FAILED', 'CV export failed', response.status)
+  }
+  if (response.headers.get('content-type')?.split(';')[0] !== 'application/zip')
+    throw new Error('INVALID_CV_EXPORT')
+  return parseCvExportArchive(await response.arrayBuffer(), { templateId, draftVersion, format })
+}
 
 async function fetchDocx(analysisId: string, draftVersion: number) {
   return fetch(`${API_BASE_URL}/analysis/${analysisId}/cv-revision.docx?draftVersion=${draftVersion}`, {
