@@ -3,7 +3,7 @@ import { Bot, Check, Clock3, FileText, Mic, RotateCcw, Send, Square, X } from 'l
 import { ApiError } from '../lib/api/client'
 import { interviewV1, type InterviewAvailability, type InterviewReportV1, type InterviewSessionV1 } from '../lib/api/interviewsV1'
 
-const consentCopy = 'Tôi đồng ý gửi câu trả lời đã xác nhận tới Gemini của Google để tạo câu hỏi và báo cáo. Nếu dùng micro, âm thanh cũng được gửi tới Gemini để chuyển thành chữ; NextStep không lưu âm thanh trong hồ sơ và yêu cầu Google xóa file sau xử lý, còn Google có thể lưu file tạm tối đa 48 giờ. Tôi có thể sửa bản chép lời trước khi xác nhận. Transcript tự xóa sau 24 giờ; báo cáo lưu trong tài khoản và bị xóa khi tôi xóa tài khoản.'
+const consentCopy = 'Tôi đồng ý gửi câu trả lời đã xác nhận tới OpenAI để tạo câu hỏi và báo cáo. Nếu dùng micro, âm thanh cũng được gửi tới OpenAI để chuyển thành chữ. NextStep không lưu âm thanh trong hồ sơ; việc OpenAI xử lý dữ liệu tuân theo điều khoản áp dụng cho tài khoản dịch vụ. Tôi có thể sửa bản chép lời trước khi xác nhận. Transcript tự xóa sau 24 giờ; báo cáo lưu trong tài khoản và bị xóa khi tôi xóa tài khoản.'
 const terminal = new Set(['completed', 'failed', 'abandoned'])
 const statusLabels: Record<string, string> = {
   created: 'Đang chuẩn bị câu hỏi',
@@ -95,6 +95,7 @@ export default function InterviewV1Page() {
       setTextFallback(textOnly)
       await refresh()
     } catch (e) {
+      try { await refresh() } catch { /* Keep the last server state until retry. */ }
       if (e instanceof ApiError && e.code === 'RATE_LIMITED') {
         const seconds = Number((e.details as { retryAfterSeconds?: number } | undefined)?.retryAfterSeconds)
         const wait = seconds > 0
@@ -102,7 +103,7 @@ export default function InterviewV1Page() {
           : 'ít phút'
         setError(`Đã có quá nhiều lần thử bắt đầu phỏng vấn. Vui lòng thử lại sau khoảng ${wait}; lần thử này chưa trừ lượt VIP.`)
       } else {
-        setError(e instanceof ApiError ? `${e.code}: ${e.message}` : 'Không dùng được micro. Chọn chế độ trả lời bằng chữ để tiếp tục; chưa trừ lượt phỏng vấn.')
+        setError(e instanceof ApiError ? `${e.code}: ${e.message}. Lượt còn lại được cập nhật từ máy chủ; hãy kiểm tra trước khi thử lại.` : 'Không dùng được micro. Chọn chế độ trả lời bằng chữ để tiếp tục; chưa trừ lượt phỏng vấn.')
       }
     } finally { setBusy(false) }
   }
@@ -289,7 +290,7 @@ export default function InterviewV1Page() {
 
                 {['created', 'preparing_next', 'reporting', 'transcribing'].includes(session.status) && <button className="inline-flex items-center gap-2 rounded-lg border border-ns px-3 py-2 text-sm text-ns-secondary hover:bg-ns-raised disabled:opacity-50" disabled={busy} onClick={() => void run(() => interviewV1.resume(session.id))}><RotateCcw size={15} aria-hidden="true" /> Cập nhật trạng thái</button>}
                 {session.status === 'completed' && !report && <button className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 font-semibold text-white hover:bg-blue-500" onClick={() => void openReport(session.id)}><FileText size={18} aria-hidden="true" /> Xem báo cáo</button>}
-                {session.status === 'failed' && <p className="text-xs text-ns-muted">Nếu số lượt không đúng, hãy liên hệ nhóm vận hành để đối soát.</p>}
+                {session.status === 'failed' && <p className="text-xs text-ns-muted">Trạng thái lượt từ máy chủ: {session.quotaState === 'released' ? 'đã hoàn lượt đặt trước' : session.quotaState === 'captured' ? 'đã tính lượt sau câu trả lời xác nhận' : 'đang cần đối soát'}. Nếu số lượt không đúng, hãy liên hệ nhóm vận hành.</p>}
                 {(session.status === 'failed' || session.status === 'abandoned') && <button type="button" className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 font-semibold text-white hover:bg-blue-500" onClick={openNewSession}><Bot size={17} aria-hidden="true" /> Bắt đầu phiên mới</button>}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ns pt-3 text-xs text-ns-muted">
                   <span>Transcript xóa sau {availability.transcriptTtlHours} giờ; báo cáo lưu tới khi xóa tài khoản.</span>
