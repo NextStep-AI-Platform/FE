@@ -20,6 +20,7 @@ export interface CompanySuggestion {
 export interface CompanySuggestionsResponse {
   catalogVersion: string | null
   status: 'disabled' | 'empty' | 'available'
+  emptyReason?: 'no_verified_jobs' | 'no_role_match' | null
   items: CompanySuggestion[]
 }
 
