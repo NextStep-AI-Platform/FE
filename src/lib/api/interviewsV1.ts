@@ -20,6 +20,7 @@ export interface InterviewSessionV1 {
   transcriptRevision: number | null
   answers: Array<{ questionNumber: number; question: string; transcript: string | null }>
   reportStatus: string
+  quotaState: 'reserved' | 'captured' | 'released' | null
   createdAt: string
 }
 
@@ -39,7 +40,7 @@ export const interviewV1 = {
   get: (id: string) => apiRequest<InterviewSessionV1>(`${base}/sessions/${id}`),
   report: (id: string) => apiRequest<InterviewReportV1>(`${base}/sessions/${id}/report`),
   start: (targetRole: string, difficulty: string) => apiRequest<InterviewSessionV1>(`${base}/sessions`, {
-    method: 'POST', headers: headers(), body: JSON.stringify({ targetRole, difficulty, consentVersion: 'interview-consent-v1' }),
+    method: 'POST', headers: headers(), body: JSON.stringify({ targetRole, difficulty, consentVersion: 'interview-consent-v2' }),
   }),
   resume: (id: string) => apiRequest<InterviewSessionV1>(`${base}/sessions/${id}/resume`, { method: 'POST' }),
   begin: (id: string, questionNumber: number) => apiRequest<InterviewSessionV1>(`${base}/sessions/${id}/answers/begin`, {
