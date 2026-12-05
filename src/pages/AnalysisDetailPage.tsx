@@ -609,7 +609,7 @@ export default function AnalysisDetailPage() {
               companyLoading ? <p role="status" className="text-ns-muted text-sm">Đang kiểm tra tin tuyển dụng…</p> :
               companyError ? <p role="alert" className="text-red-400 text-sm">{companyError} <button className="underline" onClick={() => setCompanyReload(value => value + 1)}>Thử lại</button></p> :
               companySuggestions?.status === 'disabled' ? <p className="text-ns-muted text-sm">Gợi ý từ tin tuyển dụng đã xác minh chưa được mở cho tài khoản này.</p> :
-              !companySuggestions?.items.length ? <p className="text-ns-muted text-sm">Hiện chưa có tin còn mở và đã xác minh phù hợp. Vui lòng quay lại sau.</p> :
+              !companySuggestions?.items.length ? <p className="text-ns-muted text-sm">{companySuggestions?.emptyReason === 'no_role_match' ? 'Catalog có tin đã xác minh, nhưng chưa có tin phù hợp với nghề và kỹ năng của phân tích này.' : 'Hiện chưa có tin còn mở và đã xác minh trong catalog. Vui lòng quay lại sau.'}</p> :
               <div className="grid md:grid-cols-2 gap-3">
                 {companySuggestions.items.map(item => (
                   <article key={`${item.source}:${item.sourceJobId}`} className="bg-ns-card border border-ns rounded-xl p-5 space-y-2">
@@ -630,10 +630,10 @@ export default function AnalysisDetailPage() {
           </section>
 
           <section>
-            <h3 className="font-semibold text-ns-primary mb-3">Kết quả phù hợp khác</h3>
+            <h3 className="font-semibold text-ns-primary mb-3">Lịch sử phân tích CV–JD khác</h3>
             <div className="space-y-3">
               {matchingScans.length === 0 ? (
-                <p className="text-ns-muted text-sm">Chưa có kết quả nào đạt từ 70 điểm trở lên.</p>
+                <p className="text-ns-muted text-sm">Chưa có phân tích CV–JD khác đạt từ 70 điểm trở lên. Điểm này không dùng để lọc tin tuyển dụng.</p>
               ) : matchingScans.map(s => (
               <button
                 key={s.id}
@@ -646,7 +646,7 @@ export default function AnalysisDetailPage() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <p className="text-ns-primary font-medium">{formatScanDisplayTitle(s.title)}</p>
-                    <span className="text-xs bg-green-600/20 text-green-400 px-2 py-0.5 rounded-full">Phù hợp với bạn</span>
+                    <span className="text-xs bg-green-600/20 text-green-400 px-2 py-0.5 rounded-full">Điểm phân tích CV–JD</span>
                   </div>
                   <p className="text-ns-faint text-xs mt-1">{s.role} · {s.company}</p>
                 </div>
