@@ -40,6 +40,8 @@ export interface CvRevisionResponse {
   originalStructured: CvStructured | null
   changes: CvChange[]
   decisions: Record<string, CvDecision>
+  draftStructured?: CvStructured | null
+  draftVersion?: number
   targetKeywords: string[]
   limitations: string[]
   errorMessage: string | null
