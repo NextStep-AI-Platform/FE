@@ -18,6 +18,7 @@ import { getAnalysis, listAnalyses } from '../lib/api/analysis'
 import type { AnalysisListItem } from '../lib/api/analysis'
 import { ApiError } from '../lib/api/client'
 import { getCompanySuggestions } from '../lib/api/recommendations'
+import ImprovedCvTab from '../components/improved-cv/ImprovedCvTab'
 import type { CompanySuggestionsResponse } from '../lib/api/recommendations'
 import type { DocumentInput, ScanRecord } from '../types'
 
@@ -97,6 +98,7 @@ export default function AnalysisDetailPage() {
   const [remoteHistory, setRemoteHistory] = useState<AnalysisListItem[]>([])
   const [loading, setLoading] = useState(USE_API)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [cvOnly, setCvOnly] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [activeTab, setActiveTab] = useState<Tab>('overview')
   const [preview, setPreview] = useState<{ title: string; doc: DocumentInput } | null>(null)
@@ -136,6 +138,7 @@ export default function AnalysisDetailPage() {
     let cancelled = false
     setLoading(true)
     setLoadError(null)
+    setCvOnly(false)
     setRemoteScan(null)
 
     Promise.all([
@@ -153,6 +156,10 @@ export default function AnalysisDetailPage() {
       .catch(error => {
         console.error('Unable to load analysis detail', error)
         if (cancelled) return
+        if (error instanceof ApiError && error.status === 403 && error.code === 'PLAN_REQUIRED') {
+          setCvOnly(true)
+          return
+        }
         setLoadError(
           error instanceof ApiError && error.status === 404
             ? 'Không tìm thấy kết quả phân tích.'
@@ -201,6 +208,14 @@ export default function AnalysisDetailPage() {
         </div>
       </div>
     )
+  }
+
+  if (cvOnly && id) {
+    return <div className="p-6 max-w-5xl mx-auto space-y-6">
+      <Link to="/analysis" className="text-blue-400 text-sm hover:text-blue-300">← Quay lại danh sách</Link>
+      <p className="text-ns-muted text-sm">Báo cáo chi tiết cần gói trả phí. Bạn vẫn có thể sửa và tải CV của mình.</p>
+      <ImprovedCvTab analysisId={id} />
+    </div>
   }
 
   if (!scan) {
@@ -550,7 +565,10 @@ export default function AnalysisDetailPage() {
         </div>
       )}
 
-      {activeTab === 'improve' && (
+      {activeTab === 'improve' && USE_API && id && (
+        <ImprovedCvTab analysisId={id} result={result} />
+      )}
+      {activeTab === 'improve' && !USE_API && (
         <div className="space-y-3">
           {result.improvements.length === 0 ? (
             <div className="bg-ns-card border border-ns rounded-2xl p-8 text-center">
