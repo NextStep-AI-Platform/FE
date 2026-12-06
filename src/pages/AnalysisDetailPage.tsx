@@ -1,3 +1,4 @@
+import { evidenceLabel, expiryLabel, evidenceDates } from '../lib/jobEvidence'
 import { useState, useEffect } from 'react'
 import { useNavigate, useParams, Link } from 'react-router-dom'
 import {
@@ -109,7 +110,7 @@ export default function AnalysisDetailPage() {
   const [companyReload, setCompanyReload] = useState(0)
 
   useEffect(() => {
-    if (!USE_API || !premium || activeTab !== 'jobs' || !id) return
+    if (!USE_API || activeTab !== 'jobs' || !id) return
     let cancelled = false
     setCompanyLoading(true)
     setCompanyError(null)
@@ -118,7 +119,7 @@ export default function AnalysisDetailPage() {
       .catch(() => { if (!cancelled) { setCompanySuggestions(null); setCompanyError('Không tải được gợi ý doanh nghiệp. Vui lòng thử lại.') } })
       .finally(() => { if (!cancelled) setCompanyLoading(false) })
     return () => { cancelled = true }
-  }, [id, premium, activeTab, companyReload])
+  }, [id, activeTab, companyReload])
 
   useEffect(() => {
     setActiveTab('overview')
@@ -262,7 +263,7 @@ export default function AnalysisDetailPage() {
     { key: 'ats', label: 'Kiểm tra ATS' },
     { key: 'compatibility', label: 'Sự tương thích' },
     { key: 'improve', label: 'Cải thiện' },
-    { key: 'jobs', label: 'Công việc phù hợp', locked: !premium },
+    { key: 'jobs', label: 'Công việc phù hợp', locked: false },
     { key: 'courses', label: 'Khoá học', locked: !premium },
   ]
 
@@ -588,12 +589,12 @@ export default function AnalysisDetailPage() {
         </div>
       )}
 
-      {(activeTab === 'jobs' || activeTab === 'courses') && !premium && (
+      {activeTab === 'courses' && !premium && (
         <div className="bg-ns-card border border-blue-500/20 rounded-2xl p-10 text-center shadow-card">
           <Lock size={28} className="text-blue-400 mx-auto mb-4" />
           <h3 className="font-heading font-semibold text-ns-primary text-xl mb-2">Tính năng Premium</h3>
           <p className="text-ns-muted text-sm mb-6">
-            Mục {activeTab === 'jobs' ? 'công việc phù hợp' : 'khoá học đề xuất'} chưa khả dụng với gói hiện tại. Xem trang gói dịch vụ để biết quyền lợi đang áp dụng.
+            Mục khoá học đề xuất chưa khả dụng với gói hiện tại. Xem trang gói dịch vụ để biết quyền lợi đang áp dụng.
           </p>
           <button onClick={() => navigate('/pricing')} className="btn-primary text-sm">
             Xem gói Premium <ChevronRight size={16} className="inline ml-1" />
@@ -601,15 +602,15 @@ export default function AnalysisDetailPage() {
         </div>
       )}
 
-      {activeTab === 'jobs' && premium && (
+      {activeTab === 'jobs' && (
         <div className="space-y-6">
           <section>
             <h3 className="font-semibold text-ns-primary mb-3">Gợi ý doanh nghiệp từ tin tuyển dụng</h3>
             {!USE_API ? <p className="text-ns-muted text-sm">Chưa có catalog tin tuyển dụng đã xác minh trong chế độ demo.</p> :
               companyLoading ? <p role="status" className="text-ns-muted text-sm">Đang kiểm tra tin tuyển dụng…</p> :
               companyError ? <p role="alert" className="text-red-400 text-sm">{companyError} <button className="underline" onClick={() => setCompanyReload(value => value + 1)}>Thử lại</button></p> :
-              companySuggestions?.status === 'disabled' ? <p className="text-ns-muted text-sm">Gợi ý từ tin tuyển dụng đã xác minh chưa được mở cho tài khoản này.</p> :
-              !companySuggestions?.items.length ? <p className="text-ns-muted text-sm">{companySuggestions?.emptyReason === 'no_role_match' ? 'Catalog có tin đã xác minh, nhưng chưa có tin phù hợp với nghề và kỹ năng của phân tích này.' : 'Hiện chưa có tin còn mở và đã xác minh trong catalog. Vui lòng quay lại sau.'}</p> :
+              companySuggestions?.status === 'disabled' ? <p className="text-ns-muted text-sm">Gợi ý từ tin tuyển dụng chưa được mở cho tài khoản này.</p> :
+              !companySuggestions?.items.length ? <p className="text-ns-muted text-sm">{companySuggestions?.emptyReason === 'no_role_match' ? 'Catalog có tin tuyển dụng, nhưng chưa có tin phù hợp với nghề và kỹ năng của phân tích này.' : 'Hiện chưa có tin đủ điều kiện hiển thị trong catalog. Vui lòng quay lại sau.'}</p> :
               <div className="grid md:grid-cols-2 gap-3">
                 {companySuggestions.items.map(item => (
                   <article key={`${item.source}:${item.sourceJobId}`} className="bg-ns-card border border-ns rounded-xl p-5 space-y-2">
@@ -620,7 +621,9 @@ export default function AnalysisDetailPage() {
                     </h4>
                     <p className="text-ns-secondary text-sm">{item.company}{item.location ? ` · ${item.location}` : ''}</p>
                     <p className="text-ns-faint text-xs">Nguồn: {item.source} · {item.attribution}</p>
-                    <p className="text-ns-faint text-xs">Đăng: {item.postedAt ? new Date(item.postedAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'Chưa rõ'} · Hết hạn: {new Date(item.expiresAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })} · Xác minh: {new Date(item.verifiedAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</p>
+                    <p className="text-ns-secondary text-xs">{evidenceLabel(item)}</p>
+                    <p className="text-ns-faint text-xs">Đăng: {item.postedAt ? new Date(item.postedAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'Chưa rõ'} · {expiryLabel(item)}</p>
+                    <p className="text-ns-faint text-xs">{evidenceDates(item)}</p>
                     {item.skills.length > 0 && <ul className="flex flex-wrap gap-1" aria-label="Kỹ năng yêu cầu">{item.skills.map(skill => <li key={skill} className="rounded-full border border-ns px-2 py-0.5 text-xs text-ns-muted">{skill}</li>)}</ul>}
                     {item.description && <details className="text-ns-muted text-sm"><summary className="cursor-pointer">Mô tả công việc</summary><p className="mt-2 whitespace-pre-line break-words">{item.description}</p></details>}
                     <ul className="list-disc pl-5 text-ns-muted text-xs space-y-1">{item.why.map(reason => <li key={reason}>{reason}</li>)}</ul>

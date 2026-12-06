@@ -1,3 +1,4 @@
+import { evidenceLabel, expiryLabel, evidenceDates } from '../../lib/jobEvidence'
 import { Check, ExternalLink, MapPin } from 'lucide-react'
 import type { JdSuggestion } from '../../lib/api/jdSuggestions'
 
@@ -28,6 +29,9 @@ export default function JdSuggestionCard({ item, selected, onSelect, onViewDetai
           <span key={s} className="bg-ns-raised text-ns-secondary px-1.5 py-0.5 rounded">{s}</span>
         ))}
       </div>
+      <p className="text-xs text-ns-muted mt-2">{evidenceLabel(item)}</p>
+      <p className="text-xs text-ns-faint mt-1">{expiryLabel(item)}</p>
+      <p className="text-xs text-ns-faint mt-1">{evidenceDates(item)}</p>
       {item.why.length > 0 && (
         <ul className="mt-2 space-y-0.5">
           {item.why.map(w => (

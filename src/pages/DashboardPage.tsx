@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Star, FileText, Building2, BookOpen, Upload, Mic, Lock, ChevronRight, ScanLine, ExternalLink, AlertCircle, RefreshCw } from 'lucide-react'
 import { PLAN_LIMITS, ROUTES } from '../constants'
 import { useApp } from '../contexts/AppContext'
-import { aggregateCourses, getQualifyingScans } from '../lib/dashboardInsights'
+import { aggregateCourses } from '../lib/dashboardInsights'
 import { getAnalysis, listAnalyses } from '../lib/api/analysis'
 import type { AnalysisListItem } from '../lib/api/analysis'
 import { USE_API } from '../lib/config'
@@ -112,10 +112,6 @@ export default function DashboardPage() {
   const latestScores = latestDetail?.result.scores
   const scoreInfo = latestScores ? getScoreLabel(latestScores.overall) : null
   const recentScans = sortedAnalyses.slice(0, 3)
-  const qualifyingScans = useMemo(
-    () => (premium ? getQualifyingScans(analysisDetails) : []),
-    [premium, analysisDetails],
-  )
   const aggregatedCourses = useMemo(
     () => (premium ? aggregateCourses(analysisDetails) : []),
     [premium, analysisDetails],
@@ -174,7 +170,7 @@ export default function DashboardPage() {
         {[
           { label: 'Điểm CV gần nhất', value: analysisLoading ? '...' : latestAnalysis ? `${latestAnalysis.overallScore}/100` : '—', icon: Star, color: 'keep-accent text-yellow-400', bg: 'bg-yellow-400/10', tile: 'stat-icon-tile-yellow' },
           { label: 'Lượt scan còn lại', value: `${scansLeft} lượt`, icon: ScanLine, color: scansLeft <= 1 ? 'keep-accent text-yellow-400' : 'keep-accent text-blue-400', bg: scansLeft <= 1 ? 'bg-yellow-400/10' : 'bg-blue-400/10', tile: scansLeft <= 1 ? 'stat-icon-tile-yellow' : 'stat-icon-tile-blue' },
-          { label: 'Công ty phù hợp', value: premium ? (detailsLoading ? '...' : `${qualifyingScans.length} lượt`) : '—', icon: Building2, color: 'keep-accent text-green-400', bg: 'bg-green-400/10', tile: 'stat-icon-tile-green' },
+          { label: 'Phân tích để tìm việc', value: analysisLoading ? '...' : `${sortedAnalyses.length} lượt`, icon: Building2, color: 'keep-accent text-green-400', bg: 'bg-green-400/10', tile: 'stat-icon-tile-green' },
           { label: 'Chủ đề học đề xuất', value: premium ? (detailsLoading ? '...' : `${aggregatedCourses.length} chủ đề`) : '—', icon: BookOpen, color: 'keep-accent text-purple-400', bg: 'bg-purple-400/10', tile: 'stat-icon-tile-purple' },
         ].map(({ label, value, icon: Icon, color, bg, tile }) => (
           <div key={label} className="bg-ns-card border border-ns rounded-2xl p-5 card-interactive dashboard-stat-card">
@@ -344,45 +340,17 @@ export default function DashboardPage() {
       <div className="grid md:grid-cols-2 gap-6 animate-fade-in">
         <div className="bg-ns-card border border-ns rounded-2xl p-6 relative overflow-hidden shadow-card">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="font-heading font-semibold text-ns-primary">Công ty phù hợp với bạn</h3>
-            {!premium && <span className="text-xs premium-lock-badge px-2 py-1 rounded-full flex items-center gap-1 keep-accent text-yellow-400"><Lock size={10} /> Premium</span>}
+            <h3 className="font-heading font-semibold text-ns-primary">Tìm việc từ phân tích của bạn</h3>
           </div>
-          {premium ? (
-            detailsLoading ? (
-              <div className="space-y-3" aria-label="Đang tải gợi ý công ty">
-                {[0, 1, 2].map(item => <div key={item} className="h-14 bg-ns-page rounded-xl animate-pulse" />)}
-              </div>
-            ) : qualifyingScans.length === 0 ? (
-              <p className="text-ns-muted text-sm py-6 text-center">Chưa có lượt scan ≥70 điểm trong 30 ngày qua</p>
-            ) : (
-              <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1">
-                {qualifyingScans.map(item => (
-                  <button key={item.scanId} type="button" onClick={() => navigate(ROUTES.ANALYSIS_DETAIL(item.scanId))}
-                    className="w-full flex items-center gap-3 p-3 bg-ns-page rounded-xl hover:border-blue-500/40 border border-transparent transition cursor-pointer text-left insight-list-item">
-                    <div className="w-9 h-9 rounded-full bg-green-400/10 stat-icon-tile stat-icon-tile-green flex items-center justify-center flex-shrink-0">
-                      <Building2 size={16} className="keep-accent text-green-400" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-ns-primary text-sm font-medium truncate">{item.title}</p>
-                      <p className="text-ns-faint text-xs truncate">{item.topCompanyName ?? item.company} · {formatDateTime(item.analyzedAt)}</p>
-                    </div>
-                    <span className={`text-sm font-semibold keep-accent ${item.score >= 80 ? 'text-green-400' : 'text-yellow-400'}`}>{item.score}</span>
-                  </button>
-                ))}
-              </div>
-            )
-          ) : (
-            <>
-              <div className="space-y-3 blur-sm select-none pointer-events-none opacity-60">{[1, 2, 3].map(i => <div key={i} className="h-14 bg-ns-page rounded-xl" />)}</div>
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="bg-ns-card border border-blue-500/30 rounded-2xl p-5 text-center mx-4">
-                  <Lock size={24} className="text-blue-400 mx-auto mb-2" />
-                  <p className="text-ns-primary text-sm font-semibold mb-3">Mở khóa gợi ý công ty</p>
-                  <button onClick={() => navigate('/pricing')} className="bg-gradient-to-r from-blue-500 to-blue-700 text-white text-xs font-semibold px-4 py-2 rounded-lg cursor-pointer">Xem các gói</button>
-                </div>
-              </div>
-            </>
-          )}
+          <p className="text-ns-muted text-sm mb-4">Dành cho mọi tài khoản. Chọn một phân tích rồi mở mục Công việc phù hợp để xem tin tuyển dụng từ catalog.</p>
+          {analysisLoading ? <p role="status">Đang tải phân tích…</p> : analysisError ? <p role="alert">{analysisError}</p> : recentScans.length === 0 ? (
+            <p className="text-ns-muted text-sm">Hãy tạo một phân tích CV để tìm việc phù hợp.</p>
+          ) : recentScans.map(item => (
+            <button key={item.id} onClick={() => navigate(ROUTES.ANALYSIS_DETAIL(item.id))}
+              className="w-full text-left p-3 mb-2 bg-ns-page rounded-xl text-ns-primary text-sm">
+              {item.role || item.company || 'Xem phân tích'} · {formatDateTime(item.analyzedAt)}
+            </button>
+          ))}
         </div>
         <div className="bg-ns-card border border-ns rounded-2xl p-6 relative overflow-hidden shadow-card">
           <div className="flex items-center justify-between mb-4">
