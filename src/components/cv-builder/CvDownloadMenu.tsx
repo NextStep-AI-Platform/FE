@@ -18,7 +18,7 @@ export default function CvDownloadMenu({ cv, templateId, disabledReason, extra, 
   cv: CvStructured | null
   templateId: string | null | undefined
   disabledReason?: string
-  extra?: CvDownloadExtra
+  extra?: CvDownloadExtra | CvDownloadExtra[]
   align?: 'left' | 'right'
   direction?: 'up' | 'down'
 }) {
@@ -51,6 +51,7 @@ export default function CvDownloadMenu({ cv, templateId, disabledReason, extra, 
   }
 
   const disabled = !cv || !!disabledReason
+  const extras = extra ? (Array.isArray(extra) ? extra : [extra]) : []
   return (
     <div ref={box} className="relative inline-block">
       <button type="button" disabled={disabled || printing} onClick={() => setOpen(o => !o)}
@@ -63,10 +64,10 @@ export default function CvDownloadMenu({ cv, templateId, disabledReason, extra, 
           align === 'right' ? 'right-0' : 'left-0'} ${direction === 'up' ? 'bottom-full mb-2' : 'top-full mt-2'}`}>
           <MenuItem title="PDF đúng mẫu" onClick={() => void printPdf()}
             description="Giữ ảnh, màu và bố cục như bản xem trước. Trong hộp thoại in, chọn “Lưu dưới dạng PDF”." />
-          {extra && (
-            <MenuItem title={extra.label} description={extra.disabledReason ?? extra.description}
-              disabled={!!extra.disabledReason} onClick={() => { setOpen(false); extra.onSelect() }} />
-          )}
+          {extras.map(item => (
+            <MenuItem key={item.label} title={item.label} description={item.disabledReason ?? item.description}
+              disabled={!!item.disabledReason} onClick={() => { setOpen(false); item.onSelect() }} />
+          ))}
         </div>
       )}
     </div>
