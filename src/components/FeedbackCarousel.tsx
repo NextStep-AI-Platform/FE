@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
-import { ChevronLeft, ChevronRight, Quote } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { ChevronLeft, ChevronRight, Quote, Star } from 'lucide-react'
 import { TESTIMONIALS, type Testimonial } from '../data/testimonials'
+import { useApp } from '../contexts/AppContext'
+import { loadFeedbackState, ownTestimonials } from '../lib/usageFeedback'
 import { getInitials } from '../lib/utils'
 
 const AUTO_MS = 5000
@@ -36,9 +38,10 @@ function usePrefersReducedMotion() {
 }
 
 function FeedbackCard({ item, widthPx }: { item: Testimonial; widthPx: number }) {
+  const own = item.source === 'own'
   return (
     <article
-      className="feedback-card shrink-0 bg-ns-card border border-ns rounded-2xl p-5 shadow-card flex flex-col gap-3"
+      className={`feedback-card shrink-0 bg-ns-card border rounded-2xl p-5 shadow-card flex flex-col gap-3 ${own ? 'border-blue-500/40' : 'border-ns'}`}
       style={{ width: widthPx, minHeight: CARD_MIN_H, height: CARD_MIN_H }}
     >
       <div className="flex items-start gap-3 shrink-0">
@@ -50,6 +53,11 @@ function FeedbackCard({ item, widthPx }: { item: Testimonial; widthPx: number })
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-ns-primary font-semibold text-sm leading-snug">{item.persona}</p>
+          {own && item.rating ? (
+            <span className="flex gap-0.5 mt-1" role="img" aria-label={`${item.rating}/5 sao`}>
+              {[1, 2, 3, 4, 5].map(n => <Star key={n} size={12} className={n <= item.rating! ? 'fill-amber-400 text-amber-400' : 'text-ns-faint'} />)}
+            </span>
+          ) : null}
           <span className="keep-accent inline-block mt-1.5 rounded-full bg-blue-500/10 border border-blue-500/20 px-2.5 py-0.5 text-[11px] font-medium text-blue-400">
             {item.feature}
           </span>
@@ -59,7 +67,7 @@ function FeedbackCard({ item, widthPx }: { item: Testimonial; widthPx: number })
       <p className="text-ns-secondary text-sm leading-relaxed flex-1 overflow-y-auto pr-0.5">{item.content}</p>
       <div className="flex items-center justify-between pt-3 border-t border-ns-sub gap-2 shrink-0">
         <span className="text-ns-faint text-[11px]">{item.alias}</span>
-        <span className="text-ns-faint text-[11px] uppercase tracking-wide">Minh họa</span>
+        <span className="text-ns-faint text-[11px] uppercase tracking-wide">{own ? 'Chỉ bạn thấy' : 'Minh họa'}</span>
       </div>
     </article>
   )
@@ -70,6 +78,9 @@ interface FeedbackCarouselProps {
   title?: string
   subtitle?: string
   className?: string
+  id?: string
+  /** About: đặt đánh giá người dùng đã gửi (lưu trên thiết bị này) lên đầu danh sách. */
+  includeOwnReviews?: boolean
 }
 
 export default function FeedbackCarousel({
@@ -77,7 +88,15 @@ export default function FeedbackCarousel({
   title = 'Họ nói gì sau khi dùng NextStep AI?',
   subtitle = 'Nhận xét minh họa dựa trên các tính năng hiện có của NextStep AI',
   className = 'py-16 md:py-20',
+  id,
+  includeOwnReviews = false,
 }: FeedbackCarouselProps) {
+  const { user, isAuthenticated } = useApp()
+  const userId = includeOwnReviews && isAuthenticated ? user?.id : null
+  const items = useMemo(
+    () => [...(userId ? ownTestimonials(loadFeedbackState(userId)) : []), ...TESTIMONIALS],
+    [userId],
+  )
   const viewportRef = useRef<HTMLDivElement>(null)
   const [index, setIndex] = useState(0)
   const [cardWidth, setCardWidth] = useState(0)
@@ -86,7 +105,7 @@ export default function FeedbackCarousel({
   const visibleCount = useVisibleCount()
   const reducedMotion = usePrefersReducedMotion()
 
-  const maxIndex = Math.max(0, TESTIMONIALS.length - visibleCount)
+  const maxIndex = Math.max(0, items.length - visibleCount)
   const slideStep = cardWidth + GAP_PX
 
   const measure = useCallback(() => {
@@ -163,7 +182,7 @@ export default function FeedbackCarousel({
   }
 
   return (
-    <section className={className} aria-label={title}>
+    <section id={id} className={`${className} scroll-mt-20`} aria-label={title}>
       <div className="max-w-6xl mx-auto px-6">
         <div className="text-center mb-10 animate-slide-up">
           <p className="text-blue-400 keep-accent text-sm font-semibold uppercase tracking-wider mb-2">
@@ -204,7 +223,7 @@ export default function FeedbackCarousel({
               onPointerUp={onPointerUp}
               onPointerCancel={onPointerUp}
             >
-              {TESTIMONIALS.map(item => (
+              {items.map(item => (
                 <FeedbackCard key={item.id} item={item} widthPx={cardWidth || 280} />
               ))}
             </div>

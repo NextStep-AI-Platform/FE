@@ -1,4 +1,5 @@
-import { Link } from 'react-router-dom'
+import { useEffect } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import {
   Target, Heart, Users, Sparkles, TrendingUp, Award, Globe, ChevronRight,
 } from 'lucide-react'
@@ -22,6 +23,13 @@ const stats = [
 ]
 
 export default function AboutPage() {
+  const { hash } = useLocation()
+  // Link from the rating popup: /about#nhan-xet scrolls to the reviews section.
+  useEffect(() => {
+    if (hash !== '#nhan-xet') return
+    const t = window.setTimeout(() => document.getElementById('nhan-xet')?.scrollIntoView({ behavior: 'smooth' }), 150)
+    return () => window.clearTimeout(t)
+  }, [hash])
   return (
     <div className="min-h-screen bg-ns-page">
       <PublicNavbar />
@@ -113,7 +121,10 @@ export default function AboutPage() {
       <FeedbackCarousel
         eyebrow="Góc nhìn người dùng"
         title="Người dùng nói gì về NextStep AI"
+        subtitle="Nhận xét minh họa dựa trên các tính năng hiện có. Đánh giá bạn gửi sau khi phân tích sẽ hiện ở đầu danh sách (chỉ trên thiết bị này)."
         className="pb-16"
+        id="nhan-xet"
+        includeOwnReviews
       />
 
       <section className="bg-ns-card border-t border-ns py-14">

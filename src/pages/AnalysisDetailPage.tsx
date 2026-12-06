@@ -1,6 +1,7 @@
 import { evidenceLabel, expiryLabel, evidenceDates } from '../lib/jobEvidence'
 import { useState, useEffect } from 'react'
 import { useNavigate, useParams, Link } from 'react-router-dom'
+import { useFeedbackOnLeave } from '../hooks/useFeedbackOnLeave'
 import {
   ArrowLeft, BookOpen, Building2, CheckCircle, Download, Info, Lock,
   XCircle, AlertCircle, ChevronRight, ExternalLink, RefreshCw,
@@ -177,6 +178,7 @@ export default function AnalysisDetailPage() {
   }, [id, reloadKey])
 
   const scan = USE_API ? remoteScan : localScan
+  useFeedbackOnLeave(id, !loading && !loadError && !!scan?.result)
 
   if (loading) {
     return (

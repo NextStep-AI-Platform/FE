@@ -25,6 +25,10 @@ export interface Testimonial {
   persona: string
   feature: TestimonialFeature
   content: string
+  /** Chỉ có ở đánh giá thật của chính người dùng (1–5 sao). */
+  rating?: number
+  /** 'illustrative' (mặc định): nhận xét minh họa; 'own': đánh giá người dùng tự gửi trên thiết bị này. */
+  source?: 'illustrative' | 'own'
 }
 
 export const TESTIMONIALS: Testimonial[] = [
