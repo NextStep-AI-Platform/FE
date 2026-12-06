@@ -109,7 +109,7 @@ export default function AnalysisDetailPage() {
   const [companyReload, setCompanyReload] = useState(0)
 
   useEffect(() => {
-    if (!USE_API || !premium || activeTab !== 'jobs' || !id) return
+    if (!USE_API || activeTab !== 'jobs' || !id) return
     let cancelled = false
     setCompanyLoading(true)
     setCompanyError(null)
@@ -118,7 +118,7 @@ export default function AnalysisDetailPage() {
       .catch(() => { if (!cancelled) { setCompanySuggestions(null); setCompanyError('Không tải được gợi ý doanh nghiệp. Vui lòng thử lại.') } })
       .finally(() => { if (!cancelled) setCompanyLoading(false) })
     return () => { cancelled = true }
-  }, [id, premium, activeTab, companyReload])
+  }, [id, activeTab, companyReload])
 
   useEffect(() => {
     setActiveTab('overview')
@@ -262,7 +262,7 @@ export default function AnalysisDetailPage() {
     { key: 'ats', label: 'Kiểm tra ATS' },
     { key: 'compatibility', label: 'Sự tương thích' },
     { key: 'improve', label: 'Cải thiện' },
-    { key: 'jobs', label: 'Công việc phù hợp', locked: !premium },
+    { key: 'jobs', label: 'Công việc phù hợp', locked: false },
     { key: 'courses', label: 'Khoá học', locked: !premium },
   ]
 
@@ -588,12 +588,12 @@ export default function AnalysisDetailPage() {
         </div>
       )}
 
-      {(activeTab === 'jobs' || activeTab === 'courses') && !premium && (
+      {activeTab === 'courses' && !premium && (
         <div className="bg-ns-card border border-blue-500/20 rounded-2xl p-10 text-center shadow-card">
           <Lock size={28} className="text-blue-400 mx-auto mb-4" />
           <h3 className="font-heading font-semibold text-ns-primary text-xl mb-2">Tính năng Premium</h3>
           <p className="text-ns-muted text-sm mb-6">
-            Mục {activeTab === 'jobs' ? 'công việc phù hợp' : 'khoá học đề xuất'} chưa khả dụng với gói hiện tại. Xem trang gói dịch vụ để biết quyền lợi đang áp dụng.
+            Mục khoá học đề xuất chưa khả dụng với gói hiện tại. Xem trang gói dịch vụ để biết quyền lợi đang áp dụng.
           </p>
           <button onClick={() => navigate('/pricing')} className="btn-primary text-sm">
             Xem gói Premium <ChevronRight size={16} className="inline ml-1" />
@@ -601,7 +601,7 @@ export default function AnalysisDetailPage() {
         </div>
       )}
 
-      {activeTab === 'jobs' && premium && (
+      {activeTab === 'jobs' && (
         <div className="space-y-6">
           <section>
             <h3 className="font-semibold text-ns-primary mb-3">Gợi ý doanh nghiệp từ tin tuyển dụng</h3>
