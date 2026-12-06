@@ -2,22 +2,17 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { PDFDocument, rgb } from 'pdf-lib'
+import { PDFDict, PDFDocument, PDFName, rgb } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
 import { editOriginalPdf, type FontKind, type PdfEditDeps } from './index'
 import { alignLists, diffCv } from './diff'
 import { extractItems, buildLines, type PdfjsLike } from './textLayer'
 import { normText } from './normalize'
+import { FONT_FILES } from './fontFiles'
 import { emptyCv } from '../cvStructured'
 import type { CvStructured } from '../../types/cvStructured'
 
 const require = createRequire(import.meta.url)
-const FONT_FILES: Record<FontKind, string> = {
-  sans: '@expo-google-fonts/noto-sans/400Regular/NotoSans_400Regular.ttf',
-  'sans-bold': '@expo-google-fonts/noto-sans/700Bold/NotoSans_700Bold.ttf',
-  serif: '@expo-google-fonts/noto-serif/400Regular/NotoSerif_400Regular.ttf',
-  'serif-bold': '@expo-google-fonts/noto-serif/700Bold/NotoSerif_700Bold.ttf',
-}
 const fontBytes = (k: FontKind) => new Uint8Array(readFileSync(require.resolve(FONT_FILES[k])))
 
 let deps: PdfEditDeps
@@ -139,5 +134,24 @@ describe('editOriginalPdf on a Word-like CV', () => {
     const text = await pageText(second.pdf!)
     expect(text).toContain('FPT University HCMC - Software Engineering')
     expect(text).toContain('Exchange semester hosted by FPT University')
+  })
+
+  it("draws with the PDF's own font when every glyph is already there", async () => {
+    const fontNames = async (pdf: Uint8Array) => {
+      const doc = await PDFDocument.load(pdf)
+      return doc.context.enumerateIndirectObjects()
+        .filter(([, o]) => o instanceof PDFDict && o.get(PDFName.of('Type'))?.toString() === '/Font' && o.get(PDFName.of('Subtype'))?.toString() !== '/CIDFontType2')
+        .map(([, o]) => (o as PDFDict).get(PDFName.of('BaseFont'))?.toString())
+    }
+    const pdf = await wordLike()
+    // Only letters already on the page: the subset font can draw it.
+    const out = await editOriginalPdf(pdf, ORIGINAL, edit(cv => { cv.experience[0].bullets[1] = 'Maintained Airflow DAGs' }), deps)
+    expect(out.reports.map(r => r.reason)).toEqual(['applied'])
+    expect((await fontNames(out.pdf!)).sort()).toEqual((await fontNames(pdf)).sort())
+    expect(await pageText(out.pdf!)).toContain('• Maintained Airflow DAGs Technologies')
+    // A letter the subset lacks ("Z") needs a substitute font.
+    const out2 = await editOriginalPdf(pdf, ORIGINAL, edit(cv => { cv.experience[0].bullets[1] = 'Maintained Airflow DAGs and Zabbix alerts' }), deps)
+    expect(out2.reports.map(r => r.reason)).toEqual(['applied'])
+    expect((await fontNames(out2.pdf!)).length).toBe((await fontNames(pdf)).length + 1)
   })
 })

@@ -10,16 +10,11 @@ import { editOriginalPdf, fontKindFor, wrapText, type FontKind, type PdfEditDeps
 import { diffCv } from './diff'
 import { extractItems, buildLines, buildStream, findAll, type PdfjsLike } from './textLayer'
 import { normText } from './normalize'
+import { FONT_FILES } from './fontFiles'
 import { emptyCv } from '../cvStructured'
 import type { CvStructured } from '../../types/cvStructured'
 
 const require = createRequire(import.meta.url)
-const FONT_FILES: Record<FontKind, string> = {
-  sans: '@expo-google-fonts/noto-sans/400Regular/NotoSans_400Regular.ttf',
-  'sans-bold': '@expo-google-fonts/noto-sans/700Bold/NotoSans_700Bold.ttf',
-  serif: '@expo-google-fonts/noto-serif/400Regular/NotoSerif_400Regular.ttf',
-  'serif-bold': '@expo-google-fonts/noto-serif/700Bold/NotoSerif_700Bold.ttf',
-}
 const fontBytes = (k: FontKind) => new Uint8Array(readFileSync(require.resolve(FONT_FILES[k])))
 
 let deps: PdfEditDeps
@@ -139,7 +134,9 @@ describe('text layer', () => {
 describe('helpers', () => {
   it('picks a matching font family and wraps text into slots', () => {
     expect(fontKindFor('ABCDEF+Roboto-Bold')).toBe('sans-bold')
-    expect(fontKindFor('TimesNewRomanPSMT')).toBe('serif')
+    expect(fontKindFor('TimesNewRomanPSMT')).toBe('tinos')
+    expect(fontKindFor('ABCDEF+Calibri-Bold')).toBe('carlito-bold')
+    expect(fontKindFor('ArialMT')).toBe('arimo')
     expect(fontKindFor('NotoSerif-Regular')).toBe('serif')
     expect(fontKindFor('NotoSans-Regular')).toBe('sans')
     const measure = (s: string) => s.length

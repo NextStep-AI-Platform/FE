@@ -8,6 +8,12 @@ const FONT_URLS: Record<FontKind, () => Promise<{ default: string }>> = {
   'sans-bold': () => import('@expo-google-fonts/noto-sans/700Bold/NotoSans_700Bold.ttf?url'),
   serif: () => import('@expo-google-fonts/noto-serif/400Regular/NotoSerif_400Regular.ttf?url'),
   'serif-bold': () => import('@expo-google-fonts/noto-serif/700Bold/NotoSerif_700Bold.ttf?url'),
+  arimo: () => import('@expo-google-fonts/arimo/400Regular/Arimo_400Regular.ttf?url'),
+  'arimo-bold': () => import('@expo-google-fonts/arimo/700Bold/Arimo_700Bold.ttf?url'),
+  tinos: () => import('@expo-google-fonts/tinos/400Regular/Tinos_400Regular.ttf?url'),
+  'tinos-bold': () => import('@expo-google-fonts/tinos/700Bold/Tinos_700Bold.ttf?url'),
+  carlito: () => import('@expo-google-fonts/carlito/400Regular/Carlito_400Regular.ttf?url'),
+  'carlito-bold': () => import('@expo-google-fonts/carlito/700Bold/Carlito_700Bold.ttf?url'),
 }
 
 async function loadFont(kind: FontKind): Promise<Uint8Array> {

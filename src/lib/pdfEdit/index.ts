@@ -4,16 +4,23 @@
  * size and color. Anything that cannot be placed safely is reported and left untouched.
  * Runs entirely in the browser; the file never leaves the user's machine.
  */
-import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
+import {
+  PDFArray, PDFDocument, PDFHexString, PDFNumber, PDFOperator, PDFRef, beginText, endText, popGraphicsState, pushGraphicsState,
+  rgb, setCharacterSpacing, setCharacterSqueeze, setFillingRgbColor, setFontAndSize, setTextMatrix, setWordSpacing,
+  type PDFFont, type PDFPage,
+} from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
 import type { CvStructured } from '../../types/cvStructured'
 import { cvLeaves, cvText, diffCv, type Replacement } from './diff'
 import { blankOperators, scanPage, writeStreams, type PageScan, type ShowOp } from './contentStream'
 import { countTokens, tokens } from './normalize'
 import { locateLeaves, type Hit } from './locate'
+import { SPACE_EM, reusableFont, reusableWidth, type ReusableFont } from './fonts'
 import { buildLines, buildStream, extractItems, type Line, type PdfjsLike, type StreamChar, type TextItem } from './textLayer'
 
-export type FontKind = 'sans' | 'sans-bold' | 'serif' | 'serif-bold'
+/** Substitute fonts: metric-compatible ones for Arial/Helvetica, Times and Calibri, Noto otherwise. */
+export type FontFamily = 'sans' | 'serif' | 'arimo' | 'tinos' | 'carlito'
+export type FontKind = FontFamily | `${FontFamily}-bold`
 export type Reason = 'applied' | 'not-found' | 'ambiguous' | 'unfit' | 'unsupported' | 'unverified'
 
 /** A place in the PDF where an ambiguous value appears; `s` identifies it for `PdfEditOptions.picks`. */
@@ -60,7 +67,11 @@ function similarity(cv: CvStructured, items: TextItem[]): number {
   return total ? hit / total : 0
 }
 
-interface Draw { x: number; y: number; text: string; size: number; font: FontKind; color: [number, number, number] }
+interface Draw {
+  x: number; y: number; text: string; size: number; font: FontKind; color: [number, number, number]
+  /** Draw with the PDF's own font instead of `font`. */
+  reuse?: { ref: [number, number]; tc: number; tw: number; tz: number }
+}
 interface Plan { reps: Replacement[]; page: number; ops: ShowOp[]; draws: Draw[]; oldText: string; newText: string }
 /** One text substitution on the stream: [s, e] becomes `text` (an insertion has e = s - 1). */
 interface Sub { rep: Replacement; s: number; e: number; text: string; span: [number, number]; fuzzy?: boolean }
@@ -80,8 +91,11 @@ const SERIF = /serif|times|georgia|garamond|cambria|book|merriweather|lora|playf
 const BOLD = /bold|black|heavy|semibold|demi|extrabold/i
 export function fontKindFor(name: string): FontKind {
   const clean = name.replace(/^[A-Z]{6}\+/, '')
-  const serif = SERIF.test(clean) && !/sans/i.test(clean)
-  return `${serif ? 'serif' : 'sans'}${BOLD.test(clean) ? '-bold' : ''}` as FontKind
+  const family: FontFamily = /arial|helvetica|arimo|liberation ?sans/i.test(clean) ? 'arimo'
+    : /times|tinos|liberation ?serif/i.test(clean) ? 'tinos'
+      : /calibri|carlito/i.test(clean) ? 'carlito'
+        : SERIF.test(clean) && !/sans/i.test(clean) ? 'serif' : 'sans'
+  return `${family}${BOLD.test(clean) ? '-bold' : ''}` as FontKind
 }
 
 /** Greedy word wrap into slots of given widths. Returns the lines or null when it does not fit. */
@@ -328,15 +342,24 @@ export async function editOriginalPdf(
     }
     if (slots.some(sl => sl.width <= size)) { fail('unfit'); continue }
 
-    const font = await measurer(kind)
+    // The PDF's own font when it has every glyph (identical look), otherwise a substitute.
+    const own: ReusableFont | null = reusableFont(probe, first.fontRef)
+    const reuse = own && [...content].every(ch => ch === ' ' || own.encode(ch)) ? own : null
+    const font = reuse ? null : await measurer(kind)
+    const measure = (str: string, sz: number) => (reuse
+      ? reusableWidth(reuse, str, sz, first.tc, first.tw, first.tz) ?? Infinity
+      : font!.widthOfTextAtSize(str, sz))
     let laid: { lines: string[]; size: number } | null = null
     for (const factor of SHRINK) {
       const sz = size * factor
-      const wrapped = content ? wrapText(content, slots.map(sl => sl.width), str => font.widthOfTextAtSize(str, sz)) : []
+      const wrapped = content ? wrapText(content, slots.map(sl => sl.width), str => measure(str, sz)) : []
       if (wrapped) { laid = { lines: wrapped, size: sz }; break }
     }
     if (!laid) { fail('unfit'); continue }
-    const draws = laid.lines.map((text, i) => ({ x: slots[i].x, y: slots[i].y, text, size: laid!.size, font: kind, color: first.color }))
+    const reuseInfo = reuse && first.fontRef
+      ? { ref: [first.fontRef.objectNumber, first.fontRef.generationNumber] as [number, number], tc: first.tc, tw: first.tw, tz: first.tz }
+      : undefined
+    const draws: Draw[] = laid.lines.map((text, i) => ({ x: slots[i].x, y: slots[i].y, text, size: laid!.size, font: kind, color: first.color, reuse: reuseInfo }))
 
     allOps.forEach(op => usedOps.add(op))
     plans.push({ reps: groupReps, page, ops: allOps, draws, oldText: textOf(stream, s, e), newText: rebuilt })
@@ -363,6 +386,7 @@ export async function editOriginalPdf(
       }
       writeStreams(doc, page, editedStreams, scan.streams)
       for (const d of pagePlans.flatMap(p => p.draws)) {
+        if (d.reuse) { drawWithOwnFont(doc, page, d); continue }
         if (!embedded.has(d.font)) embedded.set(d.font, await doc.embedFont(fonts.get(d.font)!, EMBED_OPTIONS))
         page.drawText(d.text, { x: d.x, y: d.y, size: d.size, font: embedded.get(d.font)!, color: rgb(...d.color) })
       }
@@ -403,6 +427,32 @@ export async function editOriginalPdf(
   if (!out || !items) return { status: chosen.length ? 'failed' : 'nothing', reports: sorted, atsText: '', error: chosen.length ? 'mismatch' : undefined, similarity: sim }
   const atsText = buildLines(items).map((l: Line) => l.items.map(i => i.str).join(' ')).join('\n')
   return { status: 'ok', pdf: out, reports: sorted, atsText, similarity: sim }
+}
+
+/** Append "BT /F size Tf … [codes] TJ ET" using the font object already in the PDF. */
+function drawWithOwnFont(doc: PDFDocument, page: PDFPage, d: Draw) {
+  const reuse = d.reuse!
+  const ref = PDFRef.of(reuse.ref[0], reuse.ref[1])
+  const font = reusableFont(doc, ref)
+  if (!font) throw new Error('font no longer reusable')
+  const key = page.node.newFontDictionary('NSOrig', ref)
+  const parts = PDFArray.withContext(doc.context)
+  const hex = (codes: number[]) => codes.map(c => c.toString(16).padStart(font.twoByte ? 4 : 2, '0')).join('')
+  let run: number[] = []
+  const flush = () => { if (run.length) parts.push(PDFHexString.of(hex(run))); run = [] }
+  for (const ch of d.text) {
+    if (ch === ' ' && font.spaceCode === undefined) { flush(); parts.push(PDFNumber.of(-SPACE_EM * 1000)); continue }
+    run.push(...font.encode(ch)!)
+  }
+  flush()
+  page.pushOperators(
+    pushGraphicsState(), beginText(),
+    setFillingRgbColor(...d.color), setFontAndSize(key, d.size),
+    setCharacterSpacing(reuse.tc), setWordSpacing(reuse.tw), setCharacterSqueeze(reuse.tz),
+    setTextMatrix(1, 0, 0, 1, d.x, d.y),
+    PDFOperator.of('TJ' as never, [parts]),
+    endText(), popGraphicsState(),
+  )
 }
 
 export { diffCv } from './diff'

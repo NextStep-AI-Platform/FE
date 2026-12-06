@@ -45,4 +45,11 @@ These packages are loaded only when a user exports their own PDF with the origin
   user's exported PDF and are licensed under the SIL Open Font License, Version 1.1:
   Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic).
   Full license text: https://openfontlicense.org/open-font-license-official-text/
+- Metric-compatible substitutes for Arial/Helvetica, Times New Roman and Calibri, used only when
+  the CV's own embedded font lacks a glyph: Arimo, Tinos and Carlito (Regular, Bold), shipped
+  through @expo-google-fonts/arimo 0.4.3, /tinos 0.4.2 and /carlito 0.4.1 (package code MIT).
+  Fonts licensed under the SIL Open Font License 1.1: Copyright 2020 The Arimo Project Authors
+  (https://github.com/googlefonts/arimo); Copyright 2026 The Tinos Project Authors
+  (https://github.com/googlefonts/tinos); Copyright 2013 The Carlito Project Authors
+  (https://github.com/googlefonts/carlito).
 

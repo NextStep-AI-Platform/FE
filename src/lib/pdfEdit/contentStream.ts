@@ -145,7 +145,7 @@ class Lexer {
 }
 
 // ── Fonts: glyph widths and codes ───────────────────────────────────────────
-interface FontInfo {
+export interface FontInfo {
   baseName: string
   twoByte: boolean
   /** Displacement in text space units per 1 unit of font size for a code. */
@@ -184,7 +184,7 @@ function standardWidths(baseName: string): ((code: number) => number) | null {
 const num = (o: PDFObject | undefined, d = 0) => (o instanceof PDFNumber ? o.asNumber() : d)
 const nameOf = (o: PDFObject | undefined) => (o instanceof PDFName ? o.decodeText() : '')
 
-function readFont(dict: PDFDict): FontInfo {
+export function readFont(dict: PDFDict): FontInfo {
   const subtype = nameOf(dict.lookup(PDFName.of('Subtype')))
   const baseName = nameOf(dict.lookup(PDFName.of('BaseFont'))) || 'Unknown'
   if (subtype === 'Type0') {
@@ -242,12 +242,19 @@ export interface ShowOp {
   rotated: boolean
   invisible: boolean
   approximate: boolean
+  /** Indirect reference of the font dictionary, when it has one (needed to draw with it again). */
+  fontRef?: PDFRef
+  /** Text state in user space: character/word spacing (already scaled) and horizontal scaling %. */
+  tc: number
+  tw: number
+  tz: number
 }
 
 interface GState {
   ctm: Matrix
   font: FontInfo | null
   fontKey: string
+  fontRef?: PDFRef
   fs: number
   tc: number; tw: number; tz: number; tl: number; rise: number; tr: number
   color: [number, number, number]
@@ -312,6 +319,11 @@ export function scanPage(doc: PDFDocument, page: PDFPage): PageScan {
     let tlm: Matrix = IDENTITY
     let operands: Tok[] = []
     const n = (k: number) => { const t = operands[operands.length - k]; return t && t.t === 'num' ? t.v : 0 }
+    const fontRefOf = (name: string) => {
+      const fonts = resources?.lookup(PDFName.of('Font'))
+      const raw = fonts instanceof PDFDict ? fonts.get(PDFName.of(name)) : undefined
+      return raw instanceof PDFRef ? raw : undefined
+    }
     const fontDict = (name: string): FontInfo | null => {
       const fonts = resources?.lookup(PDFName.of('Font'))
       if (!(fonts instanceof PDFDict)) return null
@@ -362,12 +374,15 @@ export function scanPage(doc: PDFDocument, page: PDFPage): PageScan {
       const [x1, y1] = origin()
       const m = mul(tm, gs.ctm)
       const scale = Math.hypot(m[2], m[3])
+      const hScale = Math.hypot(m[0], m[1])
       ops.push({
         stream: key, operandStart: operand.s, operandEnd: operand.e, kind,
         x0, y0, x1, y1, size: gs.fs * scale, font: font?.baseName ?? 'Unknown', color: gs.color,
         rotated: Math.abs(m[1]) > 1e-3 * scale || Math.abs(m[2]) > 1e-3 * scale || m[0] < 0 || !!font?.vertical,
         invisible: gs.tr === 3 || gs.tr === 7,
         approximate: !font || font.approximate,
+        fontRef: gs.fontRef,
+        tc: gs.tc * hScale, tw: gs.tw * hScale, tz: gs.tz,
       })
     }
 
@@ -382,6 +397,7 @@ export function scanPage(doc: PDFDocument, page: PDFPage): PageScan {
           const nameTok = operands[operands.length - 2]
           gs.fontKey = nameTok?.t === 'name' ? nameTok.v : ''
           gs.font = fontDict(gs.fontKey)
+          gs.fontRef = fontRefOf(gs.fontKey)
           gs.fs = n(1)
           break
         }
