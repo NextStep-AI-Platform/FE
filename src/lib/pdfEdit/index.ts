@@ -12,7 +12,8 @@ import {
 import fontkit from '@pdf-lib/fontkit'
 import type { CvStructured } from '../../types/cvStructured'
 import { cvLeaves, cvText, diffCv, type Replacement } from './diff'
-import { blankOperators, scanPage, writeStreams, type PageScan, type ShowOp } from './contentStream'
+import { blankEdits, scanPage, spliceStream, writeStreams, type PageScan, type ShowOp, type StreamEdit } from './contentStream'
+import { columnAt, offsetAt, planShifts, shiftAnnotations, type Shift } from './reflow'
 import { countTokens, tokens } from './normalize'
 import { locateLeaves, type Hit } from './locate'
 import { SPACE_EM, reusableFont, reusableWidth, type ReusableFont } from './fonts'
@@ -72,7 +73,14 @@ interface Draw {
   /** Draw with the PDF's own font instead of `font`. */
   reuse?: { ref: [number, number]; tc: number; tw: number; tz: number }
 }
-interface Plan { reps: Replacement[]; page: number; ops: ShowOp[]; draws: Draw[]; oldText: string; newText: string }
+interface Plan {
+  reps: Replacement[]; page: number; ops: ShowOp[]; draws: Draw[]; oldText: string; newText: string
+  /** Content below is pushed down (or pulled up) to make room. */
+  shift?: Shift
+}
+/** A list item that needs a line of its own (not an inline "a, b, c" list). */
+interface LineInsert { rep: Replacement; anchor: Hit; after: boolean; fuzzy?: boolean }
+const MAX_GROW_LINES = 8
 /** One text substitution on the stream: [s, e] becomes `text` (an insertion has e = s - 1). */
 interface Sub { rep: Replacement; s: number; e: number; text: string; span: [number, number]; fuzzy?: boolean }
 
@@ -187,6 +195,7 @@ export async function editOriginalPdf(
     reports.push([repIndex.get(rep) ?? 0, { ...rep, reason, ...extra }])
 
   const subs: Sub[] = []
+  const lineInserts: LineInsert[] = []
   for (const rep of reps) {
     if (rep.kind === 'add') {
       const after = rep.after ? locs.get(rep.after)?.hit : undefined
@@ -196,7 +205,7 @@ export async function editOriginalPdf(
       const anchor = (after ?? before)!
       const at = sibs.findIndex(x => x.hit === anchor)
       const sep = (at > 0 ? separator(sibs[at - 1].hit, anchor) : null) ?? (at >= 0 && at + 1 < sibs.length ? separator(anchor, sibs[at + 1].hit) : null)
-      if (!sep) { report(rep, 'unsupported', { detail: 'Cần chèn dòng mới' }); continue }
+      if (!sep) { lineInserts.push({ rep, anchor, after: !!after }); continue }
       if (after) subs.push({ rep, s: after.e + 1, e: after.e, text: `${sep}${rep.next}`, span: [after.s, after.e] })
       else subs.push({ rep, s: before!.s, e: before!.s - 1, text: `${rep.next}${sep}`, span: [before!.s, before!.e] })
       continue
@@ -244,6 +253,57 @@ export async function editOriginalPdf(
   })
   const clusters = new Map<number, Sub[]>()
   kept.forEach((sub, i) => clusters.set(find(i), [...(clusters.get(find(i)) ?? []), sub]))
+
+  const fuzzyOfSub = new Map(kept.map(sub => [sub.rep, sub.fuzzy]))
+  let shiftOrder = 0
+  /** Wraps text for a given original operator: its own font when it has every glyph, else a substitute. */
+  const typesetter = async (op: ShowOp, content: string) => {
+    const kind = fontKindFor(op.font)
+    const own: ReusableFont | null = reusableFont(probe, op.fontRef)
+    const reuse = own && [...content].every(ch => ch === ' ' || own.encode(ch)) ? own : null
+    const font = reuse ? null : await measurer(kind)
+    const measure = (str: string, sz: number) => (reuse
+      ? reusableWidth(reuse, str, sz, op.tc, op.tw, op.tz) ?? Infinity
+      : font!.widthOfTextAtSize(str, sz))
+    const fn = (widths: number[], size: number, shrink = true): { lines: string[]; size: number } | null => {
+      for (const factor of shrink ? SHRINK : [1]) {
+        const sz = size * factor
+        const wrapped = content ? wrapText(content, widths, str => measure(str, sz)) : []
+        if (wrapped) return { lines: wrapped, size: sz }
+      }
+      return null
+    }
+    return Object.assign(fn, {
+      kind,
+      reuse: reuse && op.fontRef
+        ? { ref: [op.fontRef.objectNumber, op.fontRef.generationNumber] as [number, number], tc: op.tc, tw: op.tw, tz: op.tz }
+        : undefined,
+    })
+  }
+  /** Baseline distance to the neighbouring line of the same column (above first, else below). */
+  const linePitch = (page: number, line: Line, size: number, x: number): number | undefined => {
+    const near = source.items.filter(it => it.page === page && Math.abs(it.x - x) < 3 * size && it.str.trim())
+    const above = near.filter(it => it.y > line.y + 0.3 * size).map(it => it.y - line.y)
+    const below = near.filter(it => it.y < line.y - 0.3 * size).map(it => line.y - it.y)
+    for (const list of [above, below]) {
+      const d = list.length ? Math.min(...list) : undefined
+      if (d !== undefined && d >= 0.9 * size && d <= 2.2 * size) return d
+    }
+    return undefined
+  }
+  /** Distance from one list item's last line to the next item's first line. */
+  const itemPitch = (ins: LineInsert, page: number, size: number): number | undefined => {
+    const sibs = ins.rep.list ? located(ins.rep.list) : []
+    const gaps: number[] = []
+    for (let i = 0; i + 1 < sibs.length; i++) {
+      const a = lines[lineOf(sibs[i].hit.e)]
+      const b = lines[lineOf(sibs[i + 1].hit.s)]
+      if (a.page !== page || b.page !== page) continue
+      const d = a.y - b.y
+      if (d >= 0.9 * size && d <= 3 * size) gaps.push(d)
+    }
+    return gaps.length ? Math.min(...gaps) : undefined
+  }
 
   const plans: Plan[] = []
   const usedOps = new Set<ShowOp>()
@@ -342,27 +402,103 @@ export async function editOriginalPdf(
     }
     if (slots.some(sl => sl.width <= size)) { fail('unfit'); continue }
 
-    // The PDF's own font when it has every glyph (identical look), otherwise a substitute.
-    const own: ReusableFont | null = reusableFont(probe, first.fontRef)
-    const reuse = own && [...content].every(ch => ch === ' ' || own.encode(ch)) ? own : null
-    const font = reuse ? null : await measurer(kind)
-    const measure = (str: string, sz: number) => (reuse
-      ? reusableWidth(reuse, str, sz, first.tc, first.tw, first.tz) ?? Infinity
-      : font!.widthOfTextAtSize(str, sz))
-    let laid: { lines: string[]; size: number } | null = null
-    for (const factor of SHRINK) {
-      const sz = size * factor
-      const wrapped = content ? wrapText(content, slots.map(sl => sl.width), str => measure(str, sz)) : []
-      if (wrapped) { laid = { lines: wrapped, size: sz }; break }
+    const typeset = await typesetter(first, content)
+    let laid = typeset(slots.map(sl => sl.width), size)
+    let shift: Shift | undefined
+    const column = (cut: number) => columnAt(source.items, page, last.x, cut, size)
+    if (!laid && content) {
+      // Not enough room: add lines below and push the rest of the column down.
+      for (let extra = 1; extra <= MAX_GROW_LINES && !laid; extra++) {
+        const widths = [...slots.map(sl => sl.width), ...new Array<number>(extra).fill(last.width)]
+        laid = typeset(widths, size, false)
+        if (laid) {
+          const lastSlot = slots[slots.length - 1]
+          for (let k = 1; k <= extra; k++) slots.push({ x: last.x, y: lastSlot.y - k * gap, width: last.width })
+          const cut = lastSlot.y - 0.1 * size
+          const [left, right] = column(cut)
+          shift = { page, cut, dy: extra * gap, left, right, order: shiftOrder++ }
+        }
+      }
     }
     if (!laid) { fail('unfit'); continue }
-    const reuseInfo = reuse && first.fontRef
-      ? { ref: [first.fontRef.objectNumber, first.fontRef.generationNumber] as [number, number], tc: first.tc, tw: first.tw, tz: first.tz }
-      : undefined
-    const draws: Draw[] = laid.lines.map((text, i) => ({ x: slots[i].x, y: slots[i].y, text, size: laid!.size, font: kind, color: first.color, reuse: reuseInfo }))
+    if (!content) {
+      // Whole lines removed: pull the content below up, if nothing else shares those lines.
+      const fullLines = segs.every(sg => pageItems.every(it => Math.abs(it.y - sg.line.y) >= 0.4 * sg.line.size || !untouched(it)))
+      const pitch = linePitch(page, segs[segs.length - 1].line, size, last.x)
+      if (fullLines && pitch) {
+        const cut = segs[segs.length - 1].line.y - 0.1 * size
+        const [left, right] = column(cut)
+        shift = { page, cut, dy: -segs.length * pitch, left, right, order: shiftOrder++ }
+      }
+    }
+    const draws: Draw[] = laid.lines.map((text, i) => ({ x: slots[i].x, y: slots[i].y, text, size: laid!.size, font: typeset.kind, color: first.color, reuse: typeset.reuse }))
 
     allOps.forEach(op => usedOps.add(op))
-    plans.push({ reps: groupReps, page, ops: allOps, draws, oldText: textOf(stream, s, e), newText: rebuilt })
+    plans.push({ reps: groupReps, page, ops: allOps, draws, oldText: textOf(stream, s, e), newText: rebuilt, shift })
+  }
+
+  // ---- 2b. List items that need their own line: a new line under (or above) a sibling.
+  for (const ins of lineInserts) {
+    const fail = (reason: Reason, detail?: string) => report(ins.rep, reason, { detail })
+    const anchorChars = stream.slice(ins.anchor.s, ins.anchor.e + 1).filter(c => c.item !== null)
+    const anchorLines = [...new Set(anchorChars.map(c => c.line))].sort((a, b) => a - b)
+    if (!anchorLines.length) { fail('unsupported', 'Không xác định được vị trí chèn'); continue }
+    const page = lines[anchorLines[0]].page
+    const firstLine = lines[anchorLines[0]]
+    const lastLine = lines[anchorLines[anchorLines.length - 1]]
+    const scan = scanOf(page)
+    const textX = stream[ins.anchor.s].x0
+    const textOps = scan.ops.filter(op => !op.invisible && Math.abs(op.y0 - firstLine.y) < 0.4 * firstLine.size && op.x1 > textX + 0.2 && op.x0 < textX + firstLine.size)
+    if (!textOps.length) { fail('unsupported', 'Không khớp được lệnh vẽ chữ'); continue }
+    const first = textOps.reduce((a, b) => (Math.abs(b.x0 - textX) < Math.abs(a.x0 - textX) ? b : a))
+    const size = first.size
+    const pageWidth = probe.getPage(page).getWidth()
+    const ls = lineStart(ins.anchor.s)
+    const lead = textOf(stream, ls, ins.anchor.s - 1)
+    const bullet = BULLET_ONLY.test(lead) && lead.trim() ? lead.trim() : ''
+    const bulletX = bullet ? stream[ls].x0 : 0
+    const bulletOp = bullet ? scan.ops.find(op => Math.abs(op.y0 - firstLine.y) < 0.4 * firstLine.size && op.x0 <= bulletX + 0.5 && op.x1 >= bulletX + 0.5) : undefined
+    const pitch = itemPitch(ins, page, size) ?? linePitch(page, lastLine, size, textX) ?? 1.25 * size
+    const right = Math.min(pageWidth - 0.5 * size, Math.max(...source.items
+      .filter(it => it.page === page && Math.abs(it.x - textX) < 3 * size && Math.abs(it.y - firstLine.y) < 15 * size).map(it => it.x + it.w)))
+    const width = right - textX
+    if (width <= 3 * size) { fail('unfit'); continue }
+    const typeset = await typesetter(first, ins.rep.next)
+    let laid: { lines: string[]; size: number } | null = null
+    for (let n = 1; n <= MAX_GROW_LINES && !laid; n++) laid = typeset(new Array<number>(n).fill(width), size)
+    if (!laid) { fail('unfit'); continue }
+    // Below the sibling's last drawn line (it may itself have grown), or in its place when inserting before it.
+    const anchorPlan = plans.find(p => p.ops.some(op => anchorChars.some(c => Math.abs(op.y0 - lines[c.line].y) < 0.4 * size && op.x0 <= c.x0 + 0.5 && op.x1 >= c.x1 - 0.5)))
+    const baseY = ins.after ? Math.min(lastLine.y, ...(anchorPlan?.draws.map(d => d.y) ?? [])) : firstLine.y
+    const ys = laid.lines.map((_, i) => (ins.after ? baseY - pitch * (i + 1) : baseY - pitch * i))
+    const cut = ins.after ? baseY - 0.1 * size : baseY + 0.9 * size
+    const [left, colRight] = columnAt(source.items, page, textX, cut, size)
+    const shift: Shift = { page, cut, dy: laid.lines.length * pitch, left, right: colRight, order: shiftOrder++ }
+    const draws: Draw[] = laid.lines.map((text, i) => ({ x: textX, y: ys[i], text, size: laid!.size, font: typeset.kind, color: first.color, reuse: typeset.reuse }))
+    if (bullet && bulletOp) {
+      const bulletSet = await typesetter(bulletOp, bullet)
+      draws.push({ x: bulletX, y: ys[0], text: bullet, size: bulletOp.size, font: bulletSet.kind, color: bulletOp.color, reuse: bulletSet.reuse })
+    }
+    plans.push({ reps: [ins.rep], page, ops: [], draws, oldText: '', newText: ins.rep.next, shift })
+  }
+
+  // ---- 2c. Check that every page's moves can be done; drop the latest move on a page until they can.
+  const skipOps = () => new Set(plans.flatMap(p => p.ops))
+  for (;;) {
+    const pages = [...new Set(plans.filter(p => p.shift).map(p => p.page))]
+    let dropped = false
+    for (const page of pages) {
+      const shifts = plans.filter(p => p.page === page && p.shift).map(p => p.shift!)
+      const res = planShifts(scanOf(page), page, shifts, skipOps(), source.items, probe.getPage(page).getHeight())
+      if ('error' in res) {
+        const victim = plans.filter(p => p.page === page && p.shift).sort((a, b) => b.shift!.order - a.shift!.order)[0]
+        plans.splice(plans.indexOf(victim), 1)
+        victim.reps.forEach(r => report(r, 'unfit', { detail: res.error, fuzzy: fuzzyOfSub.get(r) }))
+        dropped = true
+        break
+      }
+    }
+    if (!dropped) break
   }
 
   // ---- 3. Render, verify, and fall back to the changes that verify one by one.
@@ -374,21 +510,35 @@ export async function editOriginalPdf(
     const embedded = new Map<FontKind, PDFFont>()
     const byPage = new Map<number, Plan[]>()
     for (const p of chosen) byPage.set(p.page, [...(byPage.get(p.page) ?? []), p])
+    const shifts = chosen.filter(p => p.shift).map(p => p.shift!)
     for (const [pageIndex, pagePlans] of byPage) {
       const page: PDFPage = doc.getPage(pageIndex)
       const scan = scanPage(doc, page)
       // Plans were made on another copy: match operators by stream and byte offset.
       const wanted = new Set(pagePlans.flatMap(p => p.ops.map(o => `${o.stream}@${o.operandStart}`)))
-      const editedStreams = new Map<string, Uint8Array>()
-      for (const [key, info] of scan.streams) {
-        const ops = scan.ops.filter(o => o.stream === key && wanted.has(`${o.stream}@${o.operandStart}`))
-        if (ops.length) editedStreams.set(key, blankOperators(info.bytes, ops))
+      const blanked = scan.ops.filter(o => wanted.has(`${o.stream}@${o.operandStart}`))
+      const edits = new Map<string, StreamEdit[]>()
+      const addEdits = (key: string, list: StreamEdit[]) => edits.set(key, [...(edits.get(key) ?? []), ...list])
+      for (const op of blanked) addEdits(op.stream, blankEdits([op]))
+      const pageShifts = shifts.filter(s => s.page === pageIndex)
+      if (pageShifts.length) {
+        const moved = planShifts(scan, pageIndex, pageShifts, new Set(blanked), source.items, page.getHeight())
+        if ('error' in moved) throw new Error(moved.error)
+        for (const [key, list] of moved.edits) addEdits(key, list)
       }
+      const editedStreams = new Map<string, Uint8Array>()
+      for (const [key, list] of edits) editedStreams.set(key, spliceStream(scan.streams.get(key)!.bytes, list))
       writeStreams(doc, page, editedStreams, scan.streams)
-      for (const d of pagePlans.flatMap(p => p.draws)) {
-        if (d.reuse) { drawWithOwnFont(doc, page, d); continue }
-        if (!embedded.has(d.font)) embedded.set(d.font, await doc.embedFont(fonts.get(d.font)!, EMBED_OPTIONS))
-        page.drawText(d.text, { x: d.x, y: d.y, size: d.size, font: embedded.get(d.font)!, color: rgb(...d.color) })
+      shiftAnnotations(page, pageIndex, pageShifts)
+      for (const p of pagePlans) {
+        const own = p.shift
+        const skip = (s: Shift) => s === own || (!!own && Math.abs(own.cut - s.cut) < 1 && own.order < s.order)
+        for (const d0 of p.draws) {
+          const d = { ...d0, y: d0.y - offsetAt(shifts, pageIndex, d0.x, d0.x + 1, d0.y + 0.75 * d0.size, skip) }
+          if (d.reuse) { drawWithOwnFont(doc, page, d); continue }
+          if (!embedded.has(d.font)) embedded.set(d.font, await doc.embedFont(fonts.get(d.font)!, EMBED_OPTIONS))
+          page.drawText(d.text, { x: d.x, y: d.y, size: d.size, font: embedded.get(d.font)!, color: rgb(...d.color) })
+        }
       }
     }
     return doc.save({ useObjectStreams: false })
@@ -407,7 +557,6 @@ export async function editOriginalPdf(
     return items
   }
 
-  const fuzzyOf = new Map(kept.map(sub => [sub.rep, sub.fuzzy]))
   let chosen = plans
   let out = chosen.length ? await render(chosen) : null
   let items = out ? await verify(out, chosen) : null
@@ -416,12 +565,12 @@ export async function editOriginalPdf(
     for (const p of plans) {
       const trial = await render([...chosen, p])
       if (await verify(trial, [...chosen, p])) chosen.push(p)
-      else p.reps.forEach(r => report(r, 'unverified', { detail: 'Không kiểm chứng được kết quả', fuzzy: fuzzyOf.get(r) }))
+      else p.reps.forEach(r => report(r, 'unverified', { detail: 'Không kiểm chứng được kết quả', fuzzy: fuzzyOfSub.get(r) }))
     }
     out = chosen.length ? await render(chosen) : null
     items = out ? await verify(out, chosen) : null
   }
-  for (const p of chosen) p.reps.forEach(r => report(r, 'applied', { fuzzy: fuzzyOf.get(r) }))
+  for (const p of chosen) p.reps.forEach(r => report(r, 'applied', { fuzzy: fuzzyOfSub.get(r) }))
   const sorted = reports.sort((a, b) => a[0] - b[0]).map(([, r]) => r)
 
   if (!out || !items) return { status: chosen.length ? 'failed' : 'nothing', reports: sorted, atsText: '', error: chosen.length ? 'mismatch' : undefined, similarity: sim }

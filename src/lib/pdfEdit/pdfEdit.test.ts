@@ -180,14 +180,12 @@ describe('editOriginalPdf', () => {
   it('reports additions, missing text and text that does not fit, without changing the file', async () => {
     const pdf = await fixture()
     const next = edit(cv => {
-      cv.experience[0].bullets.push('Bullet mới hoàn toàn')
       cv.education[0].degree = 'Kỹ sư'
-      cv.experience[0].bullets[1] = 'Tối ưu truy vấn PostgreSQL '.repeat(12)
+      cv.experience[0].bullets[1] = 'Tối ưu truy vấn PostgreSQL '.repeat(80)
     })
     next.summary = ORIGINAL.summary
     const out = await editOriginalPdf(pdf, { ...ORIGINAL, personal: { ...ORIGINAL.personal, title: 'Không có trong PDF' } }, { ...next, personal: { ...next.personal, title: 'Khác' } }, deps)
     const reasons = Object.fromEntries(out.reports.map(r => [r.path, r.reason]))
-    expect(reasons['experience[0].bullets[3]']).toBe('unsupported')
     expect(reasons['education[0].degree']).toBe('unsupported')
     expect(reasons['experience[0].bullets[1]']).toBe('unfit')
     expect(reasons['personal.title']).toBe('not-found')
