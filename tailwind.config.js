@@ -8,6 +8,7 @@ export default {
         heading: ['Poppins', 'sans-serif'],
         body: ['Open Sans', 'sans-serif'],
         sans: ['Open Sans', 'sans-serif'],
+        serif: ['Merriweather', 'Georgia', 'serif'],
       },
       colors: {
         brand: {

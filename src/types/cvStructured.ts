@@ -1,9 +1,17 @@
 // Contract shared with BE/AI (docs/implementation/00-README.md §2). Every field is optional on the wire.
-export interface CvPersonal { fullName: string; title: string; email: string; phone: string; location: string; links: string[] }
+export interface CvPersonal {
+  fullName: string; title: string; email: string; phone: string; location: string; links: string[]
+  /** Square JPEG data URL (resized in the browser). Never sent to the AI. */
+  avatar?: string
+}
 export interface CvExperience { company: string; role: string; start: string; end: string; current: boolean; bullets: string[] }
 export interface CvProject { name: string; role: string; tech: string[]; bullets: string[] }
 export interface CvEducation { school: string; degree: string; major: string; start: string; end: string; gpa: string }
-export interface CvSkills { technical: string[]; soft: string[]; languages: string[] }
+export interface CvSkills {
+  technical: string[]; soft: string[]; languages: string[]
+  /** Optional self-rating 1–5, keyed by the exact skill name in any of the lists above. */
+  levels?: Record<string, number>
+}
 export interface CvCertification { name: string; issuer: string; year: string }
 export interface CvAward { title: string; year: string; description: string }
 
