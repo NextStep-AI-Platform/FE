@@ -13,7 +13,7 @@ import fontkit from '@pdf-lib/fontkit'
 import type { CvStructured } from '../../types/cvStructured'
 import { cvLeaves, cvText, diffCv, type Replacement } from './diff'
 import { blankEdits, scanPage, spliceStream, writeStreams, type PageScan, type ShowOp, type StreamEdit } from './contentStream'
-import { columnAt, offsetAt, planShifts, shiftAnnotations, type Shift } from './reflow'
+import { columnAt, offsetAt, planShifts, shiftAnnotations, widenColumns, type Shift } from './reflow'
 import { countTokens, tokens } from './normalize'
 import { locateLeaves, type Hit } from './locate'
 import { SPACE_EM, reusableFont, reusableWidth, type ReusableFont } from './fonts'
@@ -423,7 +423,7 @@ export async function editOriginalPdf(
     if (!laid) { fail('unfit'); continue }
     if (!content) {
       // Whole lines removed: pull the content below up, if nothing else shares those lines.
-      const fullLines = segs.every(sg => pageItems.every(it => Math.abs(it.y - sg.line.y) >= 0.4 * sg.line.size || !untouched(it)))
+      const fullLines = segs.every(sg => pageItems.every(it => Math.abs(it.y - sg.line.y) >= 0.4 * sg.line.size || !untouched(it) || !it.str.trim()))
       const pitch = linePitch(page, segs[segs.length - 1].line, size, last.x)
       if (fullLines && pitch) {
         const cut = segs[segs.length - 1].line.y - 0.1 * size
@@ -484,6 +484,9 @@ export async function editOriginalPdf(
 
   // ---- 2c. Check that every page's moves can be done; drop the latest move on a page until they can.
   const skipOps = () => new Set(plans.flatMap(p => p.ops))
+  for (const page of new Set(plans.filter(p => p.shift).map(p => p.page))) {
+    widenColumns(scanOf(page), page, plans.filter(p => p.page === page && p.shift).map(p => p.shift!), source.items, probe.getPage(page).getHeight())
+  }
   for (;;) {
     const pages = [...new Set(plans.filter(p => p.shift).map(p => p.page))]
     let dropped = false

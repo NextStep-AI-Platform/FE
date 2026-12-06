@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { PDFDict, PDFDocument, PDFName, rgb } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFString, decodePDFRawStream, rgb } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
 import { editOriginalPdf, type FontKind, type PdfEditDeps } from './index'
 import { alignLists, diffCv } from './diff'
@@ -21,7 +21,9 @@ beforeAll(async () => {
   deps = { pdfjs: pdfjs as unknown as PdfjsLike, loadFont: async k => fontBytes(k) }
 })
 
-async function wordLike(): Promise<Uint8Array> {
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+async function wordLike(opts: { fill?: boolean; extras?: boolean } = {}): Promise<Uint8Array> {
   const doc = await PDFDocument.create()
   doc.registerFontkit(fontkit)
   const page = doc.addPage([595, 842])
@@ -59,6 +61,14 @@ async function wordLike(): Promise<Uint8Array> {
   heading('EDUCATION', 420)
   t('FPT University – Software Engineering', 50, 400)
   t('Exchange semester hosted by FPT University', 50, 385)
+  if (opts.extras) {
+    // An icon image next to the project and a link over its name.
+    page.drawImage(await doc.embedPng(Uint8Array.from(atob(PIXEL), c => c.charCodeAt(0))), { x: 530, y: 480, width: 12, height: 12 })
+    const link = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [50, 478, 120, 494], Border: [0, 0, 0],
+      A: { S: 'URI', URI: PDFString.of('https://example.com') } }))
+    page.node.set(PDFName.of('Annots'), doc.context.obj([link]))
+  }
+  if (opts.fill) for (let y = 360; y >= 40; y -= 14) t(`Filler line ${y}`, 50, y)
   return doc.save({ useObjectStreams: false })
 }
 
@@ -153,5 +163,65 @@ describe('editOriginalPdf on a Word-like CV', () => {
     const out2 = await editOriginalPdf(pdf, ORIGINAL, edit(cv => { cv.experience[0].bullets[1] = 'Maintained Airflow DAGs and Zabbix alerts' }), deps)
     expect(out2.reports.map(r => r.reason)).toEqual(['applied'])
     expect((await fontNames(out2.pdf!)).length).toBe((await fontNames(pdf)).length + 1)
+  })
+})
+
+const yOf = async (pdf: Uint8Array, str: string) => {
+  const { items } = await extractItems(deps.pdfjs, pdf)
+  const it = items.find(i => i.str.includes(str))
+  if (!it) throw new Error('missing ' + str)
+  return it.y
+}
+const linkRect = async (pdf: Uint8Array) => {
+  const doc = await PDFDocument.load(pdf)
+  const annots = doc.getPage(0).node.Annots() as PDFArray
+  const rect = (annots.lookup(0) as PDFDict).lookup(PDFName.of('Rect')) as PDFArray
+  return [0, 1, 2, 3].map(i => (rect.lookup(i) as PDFNumber).asNumber())
+}
+
+describe('editOriginalPdf: new lines push the content below down', () => {
+  it('inserts a bullet after its sibling and moves the rest of the column, rules, images and links included', async () => {
+    const pdf = await wordLike({ extras: true })
+    const next = edit(cv => { cv.experience[0].bullets.push('Monitored data quality with Great Expectations') })
+    const out = await editOriginalPdf(pdf, ORIGINAL, next, deps)
+    expect(reasons(out.reports)).toEqual({ 'add:experience[0].bullets[2]': 'applied' })
+    const text = await pageText(out.pdf!)
+    expect(text).toContain('• Maintained Airflow DAGs and alerts • Monitored data quality with Great Expectations Technologies: Python, Spark, AWS PROJECTS')
+    const dy = (await yOf(pdf, 'PROJECTS')) - (await yOf(out.pdf!, 'PROJECTS'))
+    expect(dy).toBeGreaterThan(10)
+    expect(dy).toBeLessThan(20)
+    expect((await yOf(pdf, 'Exchange semester')) - (await yOf(out.pdf!, 'Exchange semester'))).toBeCloseTo(dy, 1)
+    // Content above the insertion stays put.
+    expect(await yOf(out.pdf!, 'Maintained Airflow')).toBeCloseTo(await yOf(pdf, 'Maintained Airflow'), 1)
+    const [, y0] = await linkRect(out.pdf!)
+    expect(478 - y0).toBeCloseTo(dy, 1)
+    // The image moved with the column: it is wrapped in a compensating transform.
+    const doc = await PDFDocument.load(out.pdf!)
+    const streams = doc.getPage(0).node.Contents()
+    const raw = (streams instanceof PDFArray ? streams.asArray().map(r => doc.context.lookup(r)) : [streams])
+      .map(st => new TextDecoder('latin1').decode(decodePDFRawStream(st as PDFRawStream).decode())).join(' ')
+    // 12x12 image: 15pt in page space is 1.25 image units.
+    expect(raw).toMatch(/q 1 0 0 1 0 -1\.2\d* cm \/Image-\d+ Do Q/)
+  })
+
+  it('pulls the content up when a whole bullet line is deleted', async () => {
+    const pdf = await wordLike()
+    const next = edit(cv => { cv.experience[0].bullets.splice(1, 1) })
+    const out = await editOriginalPdf(pdf, ORIGINAL, next, deps)
+    expect(reasons(out.reports)).toEqual({ 'delete:experience[0].bullets[1]': 'applied' })
+    const text = await pageText(out.pdf!)
+    expect(text).not.toContain('Maintained Airflow')
+    expect(text).toContain('order data Technologies: Python, Spark, AWS PROJECTS')
+    expect((await yOf(out.pdf!, 'PROJECTS')) - (await yOf(pdf, 'PROJECTS'))).toBeCloseTo(15, 0)
+  })
+
+  it('refuses to push when the bottom of the page is full, and keeps the file unchanged', async () => {
+    const pdf = await wordLike({ fill: true })
+    const next = edit(cv => { cv.experience[0].bullets.push('Monitored data quality with Great Expectations') })
+    const out = await editOriginalPdf(pdf, ORIGINAL, next, deps)
+    const rep = out.reports[0]
+    expect(rep.reason).toBe('unfit')
+    expect(rep.detail).toContain('Không đủ chỗ trống ở cuối trang')
+    expect(out.pdf).toBeUndefined()
   })
 })

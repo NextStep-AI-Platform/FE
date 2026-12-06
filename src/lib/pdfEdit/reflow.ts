@@ -45,7 +45,29 @@ export function bottomLimit(items: TextItem[], page: number, pageHeight: number)
   return footer.length ? Math.max(...footer.map(it => it.y + it.size)) + 6 : 28
 }
 
-const inColumn = (x0: number, x1: number, s: Shift) => x1 > s.left - 1 && x0 < s.right + 1
+/**
+ * Widen each shift's column over graphics below the cut that stick out into empty space (a heading
+ * rule across the page when the text column is narrower, an icon at the right edge), as long as
+ * the widened part holds no text of another column. Mutates the shifts.
+ */
+export function widenColumns(scan: PageScan, page: number, shifts: Shift[], items: TextItem[], pageHeight: number) {
+  for (const s of shifts) {
+    if (s.page !== page) continue
+    const text = items.filter(it => it.page === page && it.y < s.cut + it.size && it.w > 0 && it.str.trim())
+    const free = (l: number, r: number) => !text.some(it => it.x + it.w > l + 0.5 && it.x < r - 0.5)
+    for (let changed = true; changed;) {
+      changed = false
+      for (const g of scan.graphics) {
+        if (g.kind === 'shading' || g.y1 >= s.cut || g.y1 - g.y0 > 0.5 * pageHeight) continue
+        if (g.x1 < s.left - 1 || g.x0 > s.right + 1 + COLUMN_GAP) continue
+        if (g.x0 < s.left - 1 && free(g.x0, s.left)) { s.left = g.x0; changed = true }
+        if (g.x1 > s.right + 1 && free(s.right, g.x1)) { s.right = g.x1; changed = true }
+      }
+    }
+  }
+}
+
+const inColumn =(x0: number, x1: number, s: Shift) => x1 > s.left - 1 && x0 < s.right + 1
 
 /** Total downward move for something whose top is at y in [x0, x1]. */
 export function offsetAt(shifts: Shift[], page: number, x0: number, x1: number, top: number, skip?: (s: Shift) => boolean): number {
@@ -78,7 +100,6 @@ export function planShifts(scan: PageScan, page: number, shifts: Shift[], skip: 
   const edits = new Map<string, StreamEdit[]>()
   if (!mine.length) return { edits }
   const add = (stream: string, e: StreamEdit) => edits.set(stream, [...(edits.get(stream) ?? []), e])
-  const highestCut = Math.max(...mine.map(s => s.cut))
   const lowest = bottomLimit(items, page, pageHeight)
 
   // Free space: the lowest moved content must stay above the bottom limit.
@@ -105,17 +126,17 @@ export function planShifts(scan: PageScan, page: number, shifts: Shift[], skip: 
   const bandBottom = lowest
   const graphicOffset = new Map<GraphicItem, number>()
   for (const g of scan.graphics) {
-    let offset: number | null = null
+    let moves = false
     for (const s of mine) {
       if (g.x1 < s.left - 1 || g.x0 > s.right + 1) continue // other column
       const background = g.x0 <= s.left + 5 && g.x1 >= s.right - 5 && g.y0 <= bandBottom + 1 && g.y1 >= s.cut - 1
       if (background || g.kind === 'shading') continue
       if (g.y1 < s.cut) {
         if (g.x0 < s.left - EDGE || g.x1 > s.right + EDGE) return { error: 'Hình vẽ rộng hơn cột cần dời' }
-        offset = (offset ?? 0)
+        moves = true
       } else if (g.y0 < s.cut) return { error: 'Hình vẽ nằm vắt qua chỗ cần dời' }
     }
-    if (offset !== null) {
+    if (moves) {
       const o = offsetAt(mine, page, g.x0, g.x1, g.y1)
       if (o !== 0) graphicOffset.set(g, o)
     }
@@ -172,7 +193,6 @@ export function planShifts(scan: PageScan, page: number, shifts: Shift[], skip: 
     add(op.stream, { start: op.opEnd, end: op.opEnd, text: ` ${fmt(op.rise)} Ts` })
   })
   if (edits.has('__error__')) return { error: 'Nội dung nằm trong khối dùng chung' }
-  void highestCut
   return { edits }
 }
 
