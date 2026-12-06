@@ -5,6 +5,7 @@ import CvRenderer from '../cv-builder/CvRenderer'
 import CvForm from '../cv-builder/CvForm'
 import CvDownloadMenu, { type CvDownloadExtra } from '../cv-builder/CvDownloadMenu'
 import OriginalPdfExport, { type OriginalPdfExportHandle } from './OriginalPdfExport'
+import OriginalStyleRebuild from './OriginalStyleRebuild'
 import { isPdfUpload, pathLabel } from '../../lib/pdfEdit/labels'
 import { useCvHistory, useUndoShortcuts } from '../../hooks/useCvHistory'
 import { hasManualEdit } from '../../lib/cvEditing'
@@ -54,6 +55,7 @@ export default function ImprovedCvTab({ analysisId, result, localRevision, sourc
   const editCounter = useRef(0)
   const editorScope = useRef<HTMLDivElement>(null)
   const originalPdf = useRef<OriginalPdfExportHandle>(null)
+  const [rebuildFrom, setRebuildFrom] = useState<File | null>(null)
   const saveRef = useRef<(silent: boolean) => Promise<void>>(async () => {})
   const [reloadKey, setReloadKey] = useState(0)
   const [timedOut, setTimedOut] = useState(false)
@@ -299,9 +301,10 @@ export default function ImprovedCvTab({ analysisId, result, localRevision, sourc
       setDownloading(false)
     }
   }
-  const editField = (path: string) => {
+  const editField = (path: string, reason: 'unfit' | 'not-found' = 'unfit') => {
     if (USE_API) setEditing(true)
-    toast.info('Hãy rút gọn mục này', `${pathLabel(path)}: nội dung mới dài hơn chỗ trống trong file gốc.`)
+    if (reason === 'unfit') toast.info('Hãy rút gọn mục này', `${pathLabel(path)}: nội dung mới dài hơn chỗ trống trong file gốc.`)
+    else toast.info('Hãy kiểm tra mục này', `${pathLabel(path)}: không tìm thấy chữ cũ trong file PDF. Hãy sửa để khớp với file, hoặc dùng "PDF đúng mẫu".`)
   }
   const downloadPrepared = () => {
     if (!canDownloadCvExport(prepared, previewSeen, dirty, conflict, templateId, draftVersion, exportFormat) || !prepared) return
@@ -384,7 +387,9 @@ export default function ImprovedCvTab({ analysisId, result, localRevision, sourc
           {!previewSeen && <p className="text-xs text-ns-faint">Đánh dấu “Tôi đã xem bản PDF này” để tải file.</p>}
         </div>}
         {isPdfUpload(sourceFile) && <OriginalPdfExport ref={originalPdf} original={data.originalStructured} edited={finalCv}
-          sourceFile={sourceFile} onEditField={editField} />}
+          sourceFile={sourceFile} onEditField={editField} keywords={keywords} pendingConfirm={pendingConfirm}
+          changes={data.changes.filter(c => decisions[c.id] && decisions[c.id].state !== 'rejected')} onRebuild={setRebuildFrom} />}
+        {rebuildFrom && finalCv && <OriginalStyleRebuild file={rebuildFrom} cv={finalCv} onClose={() => setRebuildFrom(null)} />}
         {unresolved && (
           <p className="text-xs text-orange-500 flex items-center gap-1"><AlertCircle size={13} /> Còn nội dung "[Bổ sung nếu có...]" chưa sửa. Dòng đó sẽ bị bỏ khi tải về.</p>
         )}

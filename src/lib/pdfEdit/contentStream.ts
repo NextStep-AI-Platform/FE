@@ -145,7 +145,7 @@ class Lexer {
 }
 
 // ── Fonts: glyph widths and codes ───────────────────────────────────────────
-interface FontInfo {
+export interface FontInfo {
   baseName: string
   twoByte: boolean
   /** Displacement in text space units per 1 unit of font size for a code. */
@@ -184,7 +184,7 @@ function standardWidths(baseName: string): ((code: number) => number) | null {
 const num = (o: PDFObject | undefined, d = 0) => (o instanceof PDFNumber ? o.asNumber() : d)
 const nameOf = (o: PDFObject | undefined) => (o instanceof PDFName ? o.decodeText() : '')
 
-function readFont(dict: PDFDict): FontInfo {
+export function readFont(dict: PDFDict): FontInfo {
   const subtype = nameOf(dict.lookup(PDFName.of('Subtype')))
   const baseName = nameOf(dict.lookup(PDFName.of('BaseFont'))) || 'Unknown'
   if (subtype === 'Type0') {
@@ -242,12 +242,42 @@ export interface ShowOp {
   rotated: boolean
   invisible: boolean
   approximate: boolean
+  /** Indirect reference of the font dictionary, when it has one (needed to draw with it again). */
+  fontRef?: PDFRef
+  /** Text state in user space: character/word spacing (already scaled) and horizontal scaling %. */
+  tc: number
+  tw: number
+  tz: number
+  /** Byte range of the whole operation (first operand … operator), for inserting state changes around it. */
+  opStart: number
+  opEnd: number
+  /** Current text rise, and the page-space y per unit of rise (to move the text with Ts). */
+  rise: number
+  riseScale: number
 }
+
+/** A painted path, clip, image or shading with its page-space bounding box. */
+export interface GraphicItem {
+  stream: string
+  start: number
+  end: number
+  kind: 'path' | 'clip' | 'image' | 'shading'
+  x0: number; y0: number; x1: number; y1: number
+  ctm: Matrix
+  /** Innermost q…Q group (index into PageScan.groups), or -1. */
+  group: number
+  /** Fill color of a filled path. */
+  fill?: [number, number, number]
+}
+
+/** A q…Q block: its byte range, the CTM in force at "q", and its parent group. */
+export interface QGroup { stream: string; start: number; end: number; ctm: Matrix; parent: number; insideText: boolean }
 
 interface GState {
   ctm: Matrix
   font: FontInfo | null
   fontKey: string
+  fontRef?: PDFRef
   fs: number
   tc: number; tw: number; tz: number; tl: number; rise: number; tr: number
   color: [number, number, number]
@@ -265,6 +295,21 @@ export interface StreamInfo {
 export interface PageScan {
   ops: ShowOp[]
   streams: Map<string, StreamInfo>
+  graphics: GraphicItem[]
+  groups: QGroup[]
+  /** Group of each show op (same order as ops), or -1. */
+  opGroups: number[]
+}
+
+/** Bounding box of points transformed by a matrix. */
+function bbox(points: Array<[number, number]>, m: Matrix): [number, number, number, number] {
+  let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity
+  for (const [x, y] of points) {
+    const px = x * m[0] + y * m[2] + m[4]
+    const py = x * m[1] + y * m[3] + m[5]
+    x0 = Math.min(x0, px); y0 = Math.min(y0, py); x1 = Math.max(x1, px); y1 = Math.max(y1, py)
+  }
+  return [x0, y0, x1, y1]
 }
 
 function toRgb(comps: number[]): [number, number, number] {
@@ -299,6 +344,9 @@ export function pageContentBytes(page: PDFPage): Uint8Array {
 /** Interpret a page (and its Form XObjects) and list every text-showing operator. */
 export function scanPage(doc: PDFDocument, page: PDFPage): PageScan {
   const ops: ShowOp[] = []
+  const opGroups: number[] = []
+  const graphics: GraphicItem[] = []
+  const groups: QGroup[] = []
   const streams = new Map<string, StreamInfo>()
   const fontCache = new Map<PDFObject, FontInfo>()
   const context: PDFContext = doc.context
@@ -307,11 +355,22 @@ export function scanPage(doc: PDFDocument, page: PDFPage): PageScan {
     if (depth > 8) throw new Error('form nesting too deep')
     const lex = new Lexer(bytes)
     const stack: GState[] = []
+    const groupStack: number[] = []
+    let inText = false
+    let pathStart = -1
+    let pathPoints: Array<[number, number]> = []
+    let pendingClip = false
+    let opStart = -1
     let gs: GState = { ctm: initialCtm, font: null, fontKey: '', fs: 0, tc: 0, tw: 0, tz: 100, tl: 0, rise: 0, tr: 0, color: [0, 0, 0], csComps: 1 }
     let tm: Matrix = IDENTITY
     let tlm: Matrix = IDENTITY
     let operands: Tok[] = []
     const n = (k: number) => { const t = operands[operands.length - k]; return t && t.t === 'num' ? t.v : 0 }
+    const fontRefOf = (name: string) => {
+      const fonts = resources?.lookup(PDFName.of('Font'))
+      const raw = fonts instanceof PDFDict ? fonts.get(PDFName.of(name)) : undefined
+      return raw instanceof PDFRef ? raw : undefined
+    }
     const fontDict = (name: string): FontInfo | null => {
       const fonts = resources?.lookup(PDFName.of('Font'))
       if (!(fonts instanceof PDFDict)) return null
@@ -362,26 +421,82 @@ export function scanPage(doc: PDFDocument, page: PDFPage): PageScan {
       const [x1, y1] = origin()
       const m = mul(tm, gs.ctm)
       const scale = Math.hypot(m[2], m[3])
+      const hScale = Math.hypot(m[0], m[1])
+      opGroups.push(groupStack.length ? groupStack[groupStack.length - 1] : -1)
       ops.push({
         stream: key, operandStart: operand.s, operandEnd: operand.e, kind,
         x0, y0, x1, y1, size: gs.fs * scale, font: font?.baseName ?? 'Unknown', color: gs.color,
         rotated: Math.abs(m[1]) > 1e-3 * scale || Math.abs(m[2]) > 1e-3 * scale || m[0] < 0 || !!font?.vertical,
         invisible: gs.tr === 3 || gs.tr === 7,
         approximate: !font || font.approximate,
+        fontRef: gs.fontRef,
+        tc: gs.tc * hScale, tw: gs.tw * hScale, tz: gs.tz,
+        opStart, opEnd: opEndAt,
+        rise: gs.rise, riseScale: m[3],
       })
     }
 
+    let opEndAt = 0
+    const currentGroup = () => (groupStack.length ? groupStack[groupStack.length - 1] : -1)
+    const addGraphic = (kind: GraphicItem['kind'], start: number, end: number, box: [number, number, number, number], fill?: [number, number, number]) =>
+      graphics.push({ stream: key, start, end, kind, x0: box[0], y0: box[1], x1: box[2], y1: box[3], ctm: gs.ctm, group: currentGroup(), ...(fill ? { fill } : {}) })
     for (let tok = lex.next(); tok; tok = lex.next()) {
       if (tok.t !== 'op') { operands.push(tok); continue }
+      opStart = operands.length ? operands[0].s : tok.s
+      opEndAt = tok.e
       switch (tok.v) {
-        case 'q': stack.push({ ...gs }); break
-        case 'Q': gs = stack.pop() ?? gs; break
+        case 'q':
+          stack.push({ ...gs })
+          groups.push({ stream: key, start: tok.s, end: bytes.length, ctm: gs.ctm, parent: currentGroup(), insideText: inText })
+          groupStack.push(groups.length - 1)
+          break
+        case 'Q': {
+          gs = stack.pop() ?? gs
+          const g = groupStack.pop()
+          if (g !== undefined) groups[g].end = tok.e
+          break
+        }
+        case 'BT': inText = true; tm = IDENTITY; tlm = IDENTITY; break
+        case 'ET': inText = false; break
+        case 'm': case 'l':
+          if (pathStart < 0) pathStart = opStart
+          pathPoints.push([n(2), n(1)])
+          break
+        case 'c':
+          if (pathStart < 0) pathStart = opStart
+          pathPoints.push([n(6), n(5)], [n(4), n(3)], [n(2), n(1)])
+          break
+        case 'v': case 'y':
+          if (pathStart < 0) pathStart = opStart
+          pathPoints.push([n(4), n(3)], [n(2), n(1)])
+          break
+        case 're': {
+          if (pathStart < 0) pathStart = opStart
+          const [x, y, w, h] = [n(4), n(3), n(2), n(1)]
+          pathPoints.push([x, y], [x + w, y + h])
+          break
+        }
+        case 'h': break
+        case 'W': case 'W*': pendingClip = true; break
+        case 'S': case 's': case 'f': case 'F': case 'f*': case 'B': case 'B*': case 'b': case 'b*': case 'n': {
+          if (pathStart >= 0 && pathPoints.length) {
+            const kind = pendingClip ? 'clip' : tok.v === 'n' ? null : 'path'
+            const filled = kind === 'path' && !['S', 's'].includes(tok.v)
+            if (kind) addGraphic(kind, pathStart, tok.e, bbox(pathPoints, gs.ctm), filled ? gs.color : undefined)
+          }
+          pathStart = -1
+          pathPoints = []
+          pendingClip = false
+          break
+        }
+        case 'sh': addGraphic('shading', opStart, tok.e, [-1e6, -1e6, 1e6, 1e6]); break
+        case 'BI': addGraphic('image', tok.s, tok.e, bbox([[0, 0], [1, 1]], gs.ctm)); break
         case 'cm': gs.ctm = mul([n(6), n(5), n(4), n(3), n(2), n(1)], gs.ctm); break
-        case 'BT': tm = IDENTITY; tlm = IDENTITY; break
         case 'Tf': {
           const nameTok = operands[operands.length - 2]
           gs.fontKey = nameTok?.t === 'name' ? nameTok.v : ''
           gs.font = fontDict(gs.fontKey)
+          gs.fontRef = fontRefOf(gs.fontKey)
           gs.fs = n(1)
           break
         }
@@ -427,6 +542,10 @@ export function scanPage(doc: PDFDocument, page: PDFPage): PageScan {
           if (t?.t !== 'name' || !(xobjects instanceof PDFDict)) break
           const ref = xobjects.get(PDFName.of(t.v))
           const xobj = xobjects.lookup(PDFName.of(t.v))
+          if (xobj instanceof PDFRawStream && nameOf(xobj.dict.lookup(PDFName.of('Subtype'))) === 'Image') {
+            addGraphic('image', opStart, tok.e, bbox([[0, 0], [1, 1]], gs.ctm))
+            break
+          }
           if (!(xobj instanceof PDFRawStream) || nameOf(xobj.dict.lookup(PDFName.of('Subtype'))) !== 'Form') break
           const formKey = ref instanceof PDFRef ? ref.toString() : `inline-${t.v}-${depth}`
           const existing = streams.get(formKey)
@@ -450,26 +569,38 @@ export function scanPage(doc: PDFDocument, page: PDFPage): PageScan {
   const resources = page.node.Resources()
   void context
   run('page', bytes, resources, IDENTITY, 0)
-  return { ops, streams }
+  return { ops, streams, graphics, groups, opGroups }
 }
 
-/** Replace the operands of the given operators with an empty string/array. */
-export function blankOperators(bytes: Uint8Array, ops: ShowOp[]): Uint8Array {
-  const sorted = [...ops].sort((a, b) => a.operandStart - b.operandStart)
+/** A byte-range replacement in a content stream; start === end inserts. */
+export interface StreamEdit { start: number; end: number; text: string }
+
+/** Apply non-overlapping edits (insertions at the same offset keep their given order). */
+export function spliceStream(bytes: Uint8Array, edits: StreamEdit[]): Uint8Array {
+  const sorted = edits.map((e, i) => ({ ...e, i })).sort((a, b) => a.start - b.start || a.i - b.i)
   const parts: Uint8Array[] = []
   let at = 0
   const enc = new TextEncoder()
-  for (const op of sorted) {
-    if (op.operandStart < at) continue
-    parts.push(bytes.subarray(at, op.operandStart))
-    parts.push(enc.encode(op.kind === 'TJ' ? '[]' : '()'))
-    at = op.operandEnd
+  for (const ed of sorted) {
+    if (ed.start < at) continue
+    parts.push(bytes.subarray(at, ed.start))
+    parts.push(enc.encode(ed.text))
+    at = ed.end
   }
   parts.push(bytes.subarray(at))
   const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0))
   let k = 0
   for (const p of parts) { out.set(p, k); k += p.length }
   return out
+}
+
+/** Edits that replace the operands of the given operators with an empty string/array. */
+export const blankEdits = (ops: ShowOp[]): StreamEdit[] =>
+  ops.map(op => ({ start: op.operandStart, end: op.operandEnd, text: op.kind === 'TJ' ? '[]' : '()' }))
+
+/** Replace the operands of the given operators with an empty string/array. */
+export function blankOperators(bytes: Uint8Array, ops: ShowOp[]): Uint8Array {
+  return spliceStream(bytes, blankEdits(ops))
 }
 
 /** Write edited stream bytes back into the document. */

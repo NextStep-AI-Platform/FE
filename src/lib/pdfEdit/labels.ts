@@ -1,6 +1,6 @@
 /** Light helpers for the "PDF giữ bố cục gốc" UI; no PDF libraries here so they stay in the main bundle. */
 import type { CvStructured } from '../../types/cvStructured'
-import type { Reason } from './index'
+import type { ChangeReport, Reason } from './index'
 
 const SECTION: Record<string, string> = {
   experience: 'Kinh nghiệm', projects: 'Dự án', education: 'Học vấn', certifications: 'Chứng chỉ', awards: 'Giải thưởng',
@@ -56,4 +56,53 @@ export function editedPdfName(cv: CvStructured): string {
 export function isPdfUpload(input: { mode?: string; fileName?: string; mimeType?: string } | undefined): boolean {
   if (!input || input.mode !== 'file') return false
   return input.mimeType === 'application/pdf' || /\.pdf$/i.test(input.fileName ?? '')
+}
+
+/** Reasons in the order the report lists them (most actionable first). */
+export const REASON_ORDER: Reason[] = ['ambiguous', 'unfit', 'not-found', 'unsupported', 'unverified']
+
+export interface ChangeGroup<C> {
+  change: C | null
+  reports: ChangeReport[]
+  status: 'applied' | 'partial' | 'none'
+}
+
+const covers = (changePath: string, path: string) =>
+  path === changePath || path.startsWith(`${changePath}[`) || path.startsWith(`${changePath}.`)
+
+/**
+ * Group per-field reports by the AI suggestion that caused them (the most specific path wins), so
+ * the counts match the suggestions the user accepted. Reports no suggestion covers (hand edits)
+ * come last, in a group with change = null.
+ */
+export function groupByChange<C extends { path: string }>(reports: ChangeReport[], changes: C[]): ChangeGroup<C>[] {
+  const groups = new Map<C | null, ChangeReport[]>()
+  for (const r of reports) {
+    const owner = changes.filter(c => covers(c.path, r.path)).sort((a, b) => b.path.length - a.path.length)[0] ?? null
+    groups.set(owner, [...(groups.get(owner) ?? []), r])
+  }
+  const status = (rs: ChangeReport[]): ChangeGroup<C>['status'] => {
+    const n = rs.filter(r => r.reason === 'applied').length
+    return n === rs.length ? 'applied' : n ? 'partial' : 'none'
+  }
+  const ordered = [...changes.filter(c => groups.has(c)), ...(groups.has(null) ? [null] : [])]
+  return ordered.map(c => ({ change: c, reports: groups.get(c)!, status: status(groups.get(c)!) }))
+}
+
+const fold = (s: string) => s.normalize('NFC').toLowerCase().replace(/\s+/g, ' ')
+
+/** JD keywords present in the text an ATS reads from the file (case-insensitive, unique). */
+export function jdMatch(text: string, keywords: string[]): { hit: string[]; missing: string[] } {
+  const hay = fold(text)
+  const unique = [...new Map(keywords.map(k => [fold(k.trim()), k.trim()] as const).filter(([k]) => k)).values()]
+  const hit = unique.filter(k => hay.includes(fold(k)))
+  return { hit, missing: unique.filter(k => !hit.includes(k)) }
+}
+
+/** Split text into plain and keyword parts for highlighting. */
+export function markKeywords(text: string, keywords: string[]): Array<{ text: string; mark: boolean }> {
+  const words = keywords.map(k => k.trim()).filter(Boolean).sort((a, b) => b.length - a.length)
+  if (!words.length) return [{ text, mark: false }]
+  const re = new RegExp(`(${words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'giu')
+  return text.split(re).filter(Boolean).map(part => ({ text: part, mark: words.some(w => fold(w) === fold(part)) }))
 }

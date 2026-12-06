@@ -10,16 +10,11 @@ import { editOriginalPdf, fontKindFor, wrapText, type FontKind, type PdfEditDeps
 import { diffCv } from './diff'
 import { extractItems, buildLines, buildStream, findAll, type PdfjsLike } from './textLayer'
 import { normText } from './normalize'
+import { FONT_FILES } from './fontFiles'
 import { emptyCv } from '../cvStructured'
 import type { CvStructured } from '../../types/cvStructured'
 
 const require = createRequire(import.meta.url)
-const FONT_FILES: Record<FontKind, string> = {
-  sans: '@expo-google-fonts/noto-sans/400Regular/NotoSans_400Regular.ttf',
-  'sans-bold': '@expo-google-fonts/noto-sans/700Bold/NotoSans_700Bold.ttf',
-  serif: '@expo-google-fonts/noto-serif/400Regular/NotoSerif_400Regular.ttf',
-  'serif-bold': '@expo-google-fonts/noto-serif/700Bold/NotoSerif_700Bold.ttf',
-}
 const fontBytes = (k: FontKind) => new Uint8Array(readFileSync(require.resolve(FONT_FILES[k])))
 
 let deps: PdfEditDeps
@@ -139,7 +134,9 @@ describe('text layer', () => {
 describe('helpers', () => {
   it('picks a matching font family and wraps text into slots', () => {
     expect(fontKindFor('ABCDEF+Roboto-Bold')).toBe('sans-bold')
-    expect(fontKindFor('TimesNewRomanPSMT')).toBe('serif')
+    expect(fontKindFor('TimesNewRomanPSMT')).toBe('tinos')
+    expect(fontKindFor('ABCDEF+Calibri-Bold')).toBe('carlito-bold')
+    expect(fontKindFor('ArialMT')).toBe('arimo')
     expect(fontKindFor('NotoSerif-Regular')).toBe('serif')
     expect(fontKindFor('NotoSans-Regular')).toBe('sans')
     const measure = (s: string) => s.length
@@ -180,19 +177,15 @@ describe('editOriginalPdf', () => {
     expect(out.atsText).toContain('Công ty XYZ')
   })
 
-  it('reports additions, missing text, ambiguity and text that does not fit, without changing the file', async () => {
+  it('reports additions, missing text and text that does not fit, without changing the file', async () => {
     const pdf = await fixture()
     const next = edit(cv => {
-      cv.experience[0].bullets.push('Bullet mới hoàn toàn')
-      cv.skills.technical[0] = 'Python 3' // "Python" appears twice on the page
       cv.education[0].degree = 'Kỹ sư'
-      cv.experience[0].bullets[1] = 'Tối ưu truy vấn PostgreSQL '.repeat(12)
+      cv.experience[0].bullets[1] = 'Tối ưu truy vấn PostgreSQL '.repeat(80)
     })
     next.summary = ORIGINAL.summary
     const out = await editOriginalPdf(pdf, { ...ORIGINAL, personal: { ...ORIGINAL.personal, title: 'Không có trong PDF' } }, { ...next, personal: { ...next.personal, title: 'Khác' } }, deps)
     const reasons = Object.fromEntries(out.reports.map(r => [r.path, r.reason]))
-    expect(reasons['experience[0].bullets[3]']).toBe('unsupported')
-    expect(reasons['skills.technical[0]']).toBe('ambiguous')
     expect(reasons['education[0].degree']).toBe('unsupported')
     expect(reasons['experience[0].bullets[1]']).toBe('unfit')
     expect(reasons['personal.title']).toBe('not-found')

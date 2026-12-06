@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import CvRenderer from '../components/cv-builder/CvRenderer'
 import type { CvStructured } from '../types/cvStructured'
+import type { CvTemplateDef } from '../data/cvTemplates'
 
 /** A4 rules for the print frame; the app's own stylesheets (Tailwind) are copied in before this. */
 const PRINT_FRAME_CSS = `
@@ -35,8 +36,8 @@ export function cvFileName(cv: CvStructured): string {
 }
 
 /** Standalone HTML document with the CV rendered exactly as on screen. */
-export function buildPrintHtml(cv: CvStructured, templateId: string | null | undefined, headHtml = '', baseHref = ''): string {
-  const body = renderToStaticMarkup(createElement(CvRenderer, { cv, templateId }))
+export function buildPrintHtml(cv: CvStructured, templateId: string | null | undefined, headHtml = '', baseHref = '', template?: CvTemplateDef): string {
+  const body = renderToStaticMarkup(createElement(CvRenderer, { cv, templateId, template }))
   const base = baseHref ? `<base href="${escapeHtml(baseHref)}">` : ''
   return `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8">${base}<title>${escapeHtml(cvFileName(cv))}</title>`
     + `${headHtml}<style>${PRINT_FRAME_CSS}</style></head><body>${body}</body></html>`
@@ -48,7 +49,7 @@ const waitFor = (p: Promise<unknown>, ms: number) => Promise.race([p.catch(() =>
  * Open the browser print dialog for just this CV (choose "Save as PDF" to download).
  * Uses a hidden A4-wide iframe so the page around it is never printed.
  */
-export async function printCvPdf(cv: CvStructured, templateId: string | null | undefined): Promise<void> {
+export async function printCvPdf(cv: CvStructured, templateId: string | null | undefined, template?: CvTemplateDef): Promise<void> {
   const head = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]')).map(n => n.outerHTML).join('')
   const frame = document.createElement('iframe')
   frame.setAttribute('aria-hidden', 'true')
@@ -62,7 +63,7 @@ export async function printCvPdf(cv: CvStructured, templateId: string | null | u
   const win = frame.contentWindow
   if (!doc || !win) { frame.remove(); throw new Error('print frame unavailable') }
   doc.open()
-  doc.write(buildPrintHtml(cv, templateId, head, document.baseURI))
+  doc.write(buildPrintHtml(cv, templateId, head, document.baseURI, template))
   doc.close()
 
   const links = Array.from(doc.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'))
