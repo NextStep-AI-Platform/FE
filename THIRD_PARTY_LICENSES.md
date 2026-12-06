@@ -32,3 +32,17 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## "PDF giữ bố cục gốc" (src/lib/pdfEdit)
+
+These packages are loaded only when a user exports their own PDF with the original layout:
+
+- pdf-lib 1.17.1 — MIT License, https://github.com/Hopding/pdf-lib
+- @pdf-lib/fontkit 1.1.1 — MIT License, https://github.com/Hopding/fontkit
+- pdfjs-dist 6.5.438 (PDF.js) — Apache License 2.0, https://github.com/mozilla/pdf.js
+- Noto Sans and Noto Serif (Regular, Bold), shipped through @expo-google-fonts/noto-sans and
+  @expo-google-fonts/noto-serif 0.4.2 (package code MIT). The font files are embedded into the
+  user's exported PDF and are licensed under the SIL Open Font License, Version 1.1:
+  Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic).
+  Full license text: https://openfontlicense.org/open-font-license-official-text/
+

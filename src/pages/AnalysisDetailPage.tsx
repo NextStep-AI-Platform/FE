@@ -217,7 +217,7 @@ export default function AnalysisDetailPage() {
     return <div className="p-6 max-w-5xl mx-auto space-y-6">
       <Link to="/analysis" className="text-blue-400 text-sm hover:text-blue-300">← Quay lại danh sách</Link>
       <p className="text-ns-muted text-sm">Báo cáo chi tiết cần gói trả phí. Bạn vẫn có thể sửa và tải CV của mình.</p>
-      <ImprovedCvTab analysisId={id} />
+      <ImprovedCvTab analysisId={id} sourceFile={scan?.cvInput} />
     </div>
   }
 
@@ -569,7 +569,7 @@ export default function AnalysisDetailPage() {
       )}
 
       {activeTab === 'improve' && USE_API && id && (
-        <ImprovedCvTab analysisId={id} result={result} />
+        <ImprovedCvTab analysisId={id} result={result} sourceFile={scan.cvInput} />
       )}
       {activeTab === 'improve' && !USE_API && (
         <div className="space-y-3">

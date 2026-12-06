@@ -3,7 +3,9 @@ import { AlertCircle, Check, Loader2, Redo2, RefreshCw, Sparkles, Undo2 } from '
 import ChangeItem from './ChangeItem'
 import CvRenderer from '../cv-builder/CvRenderer'
 import CvForm from '../cv-builder/CvForm'
-import CvDownloadMenu from '../cv-builder/CvDownloadMenu'
+import CvDownloadMenu, { type CvDownloadExtra } from '../cv-builder/CvDownloadMenu'
+import OriginalPdfExport, { type OriginalPdfExportHandle } from './OriginalPdfExport'
+import { isPdfUpload, pathLabel } from '../../lib/pdfEdit/labels'
 import { useCvHistory, useUndoShortcuts } from '../../hooks/useCvHistory'
 import { hasManualEdit } from '../../lib/cvEditing'
 import { atsLayoutName } from '../../lib/cvExportLayout'
@@ -15,7 +17,7 @@ import { canDownloadCvExport } from '../../lib/cvExportArchive'
 import { applyChanges, defaultDecisions, getPath, hasPlaceholder, keywordCoverage, normalizeCv, setPath } from '../../lib/cvStructured'
 import { ApiError } from '../../lib/api/client'
 import { useToast } from '../../contexts/ToastContext'
-import type { CVAnalysisResult } from '../../types'
+import type { CVAnalysisResult, DocumentInput } from '../../types'
 import type { CvDecision, CvRevisionResponse, CvStructured } from '../../types/cvStructured'
 
 const POLL_MS = 3000
@@ -27,10 +29,12 @@ interface DraftState { cv: CvStructured | null; decisions: Record<string, CvDeci
 
 const safeGet = (doc: CvStructured, path: string): unknown => { try { return getPath(doc, path) } catch { return undefined } }
 
-export default function ImprovedCvTab({ analysisId, result, localRevision }: {
+export default function ImprovedCvTab({ analysisId, result, localRevision, sourceFile }: {
   analysisId: string
   result?: CVAnalysisResult
   localRevision?: CvRevisionResponse
+  /** The uploaded CV file's metadata; a PDF enables "PDF giữ bố cục gốc". */
+  sourceFile?: DocumentInput
 }) {
   const toast = useToast()
   const [data, setData] = useState<CvRevisionResponse | null>(USE_API ? null : localRevision ?? { status: 'unavailable' } as CvRevisionResponse)
@@ -49,6 +53,7 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
   const [loadError, setLoadError] = useState(false)
   const editCounter = useRef(0)
   const editorScope = useRef<HTMLDivElement>(null)
+  const originalPdf = useRef<OriginalPdfExportHandle>(null)
   const saveRef = useRef<(silent: boolean) => Promise<void>>(async () => {})
   const [reloadKey, setReloadKey] = useState(0)
   const [timedOut, setTimedOut] = useState(false)
@@ -294,6 +299,10 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
       setDownloading(false)
     }
   }
+  const editField = (path: string) => {
+    if (USE_API) setEditing(true)
+    toast.info('Hãy rút gọn mục này', `${pathLabel(path)}: nội dung mới dài hơn chỗ trống trong file gốc.`)
+  }
   const downloadPrepared = () => {
     if (!canDownloadCvExport(prepared, previewSeen, dirty, conflict, templateId, draftVersion, exportFormat) || !prepared) return
     const url = URL.createObjectURL(prepared.final)
@@ -341,12 +350,17 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-ns">
             <CvDownloadMenu cv={finalCv} templateId={templateId} align="left"
               disabledReason={finalCv ? undefined : 'Chưa có nội dung CV'}
-              extra={{
+              extra={[{
                 label: `${exportFormat.toUpperCase()} chuẩn ATS`,
                 description: `Bố cục ${atsLayoutName(templateId)}, không ảnh/màu, dễ đọc bởi hệ thống tuyển dụng. Xem trước rồi tải.`,
                 disabledReason: exportBlocked || undefined,
                 onSelect: () => void prepareExport(),
-              }} />
+              }, ...(isPdfUpload(sourceFile) ? [{
+                label: 'PDF giữ bố cục gốc',
+                description: 'Chọn lại file PDF bạn đã tải lên: chỉ thay phần chữ đã sửa, giữ nguyên thiết kế. Xử lý ngay trên máy bạn.',
+                disabledReason: data.originalStructured ? undefined : 'Chưa có bản CV gốc để so sánh',
+                onSelect: () => originalPdf.current?.pick(),
+              } satisfies CvDownloadExtra] : [])]} />
             {USE_API && <select value={exportFormat} onChange={e => { setExportFormat(e.target.value as CvExportFormat); setPrepared(null); setPreviewSeen(false) }}
               className="input-field text-xs py-1.5 !w-auto" aria-label="Định dạng file ATS">
               <option value="docx">ATS: DOCX</option><option value="pdf">ATS: PDF</option>
@@ -369,6 +383,8 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
           </button>
           {!previewSeen && <p className="text-xs text-ns-faint">Đánh dấu “Tôi đã xem bản PDF này” để tải file.</p>}
         </div>}
+        {isPdfUpload(sourceFile) && <OriginalPdfExport ref={originalPdf} original={data.originalStructured} edited={finalCv}
+          sourceFile={sourceFile} onEditField={editField} />}
         {unresolved && (
           <p className="text-xs text-orange-500 flex items-center gap-1"><AlertCircle size={13} /> Còn nội dung "[Bổ sung nếu có...]" chưa sửa. Dòng đó sẽ bị bỏ khi tải về.</p>
         )}
