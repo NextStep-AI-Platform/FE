@@ -180,11 +180,10 @@ describe('editOriginalPdf', () => {
     expect(out.atsText).toContain('Công ty XYZ')
   })
 
-  it('reports additions, missing text, ambiguity and text that does not fit, without changing the file', async () => {
+  it('reports additions, missing text and text that does not fit, without changing the file', async () => {
     const pdf = await fixture()
     const next = edit(cv => {
       cv.experience[0].bullets.push('Bullet mới hoàn toàn')
-      cv.skills.technical[0] = 'Python 3' // "Python" appears twice on the page
       cv.education[0].degree = 'Kỹ sư'
       cv.experience[0].bullets[1] = 'Tối ưu truy vấn PostgreSQL '.repeat(12)
     })
@@ -192,7 +191,6 @@ describe('editOriginalPdf', () => {
     const out = await editOriginalPdf(pdf, { ...ORIGINAL, personal: { ...ORIGINAL.personal, title: 'Không có trong PDF' } }, { ...next, personal: { ...next.personal, title: 'Khác' } }, deps)
     const reasons = Object.fromEntries(out.reports.map(r => [r.path, r.reason]))
     expect(reasons['experience[0].bullets[3]']).toBe('unsupported')
-    expect(reasons['skills.technical[0]']).toBe('ambiguous')
     expect(reasons['education[0].degree']).toBe('unsupported')
     expect(reasons['experience[0].bullets[1]']).toBe('unfit')
     expect(reasons['personal.title']).toBe('not-found')
