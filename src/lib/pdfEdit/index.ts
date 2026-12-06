@@ -33,7 +33,11 @@ export interface ChangeReport extends Replacement {
   /** The old text was found by a fuzzy match (the parsed CV differs slightly from the PDF). */
   fuzzy?: boolean
   candidates?: Candidate[]
+  /** Where the change is (or would be) on the output pages, PDF units with the origin at the bottom left. */
+  boxes?: Box[]
 }
+
+export interface Box { page: number; x0: number; y0: number; x1: number; y1: number }
 
 export interface PdfEditDeps {
   pdfjs: PdfjsLike
@@ -573,8 +577,46 @@ export async function editOriginalPdf(
     out = chosen.length ? await render(chosen) : null
     items = out ? await verify(out, chosen) : null
   }
+  // Boxes for the preview: the drawn lines of applied changes, the old text (or the anchor) of the rest.
+  const finalShifts = chosen.filter(p => p.shift).map(p => p.shift!)
+  const planBox = (p: Plan): Box => {
+    const own = p.shift
+    const skip = (sh: Shift) => sh === own || (!!own && Math.abs(own.cut - sh.cut) < 1 && own.order < sh.order)
+    const pageWidth = probe.getPage(p.page).getWidth()
+    const ys = p.draws.map(d => d.y - offsetAt(finalShifts, p.page, d.x, d.x + 1, d.y + 0.75 * d.size, skip))
+    const sizes = p.draws.map(d => d.size)
+    const x0 = Math.min(...p.draws.map(d => d.x), ...p.ops.map(o => o.x0))
+    const x1 = Math.min(pageWidth - 8, Math.max(...p.ops.map(o => o.x1), ...p.draws.map(d => d.x + 0.5 * d.size * d.text.length)))
+    const size = Math.max(...sizes, 1)
+    return { page: p.page, x0, x1, y0: Math.min(...ys) - 0.25 * size, y1: Math.max(...ys) + 0.9 * size }
+  }
+  const hitBoxes = (hit: Hit | undefined): Box[] => {
+    if (!hit) return []
+    const byLine = new Map<number, { x0: number; x1: number }>()
+    for (const c of stream.slice(hit.s, hit.e + 1)) {
+      if (c.item === null) continue
+      const b = byLine.get(c.line)
+      byLine.set(c.line, b ? { x0: Math.min(b.x0, c.x0), x1: Math.max(b.x1, c.x1) } : { x0: c.x0, x1: c.x1 })
+    }
+    return [...byLine].map(([li, b]) => {
+      const l = lines[li]
+      const o = offsetAt(finalShifts, l.page, b.x0, b.x1, l.y + 0.75 * l.size)
+      return { page: l.page, x0: b.x0, x1: b.x1, y0: l.y - 0.25 * l.size - o, y1: l.y + 0.9 * l.size - o }
+    })
+  }
+  const appliedBox = new Map<Replacement, Box>()
+  for (const p of chosen) {
+    const box = planBox(p)
+    p.reps.forEach(r => appliedBox.set(r, box))
+  }
   for (const p of chosen) p.reps.forEach(r => report(r, 'applied', { fuzzy: fuzzyOfSub.get(r) }))
-  const sorted = reports.sort((a, b) => a[0] - b[0]).map(([, r]) => r)
+  const sorted = reports.sort((a, b) => a[0] - b[0]).map(([, r]) => {
+    const own = reps.find(x => x.path === r.path && x.kind === r.kind)
+    const box = own && appliedBox.get(own)
+    if (box && r.reason === 'applied') return { ...r, boxes: [box] }
+    const where = locs.get(r.path)?.hit ?? (r.after ? locs.get(r.after)?.hit : undefined) ?? (r.before ? locs.get(r.before)?.hit : undefined)
+    return { ...r, boxes: hitBoxes(where) }
+  })
 
   if (!out || !items) return { status: chosen.length ? 'failed' : 'nothing', reports: sorted, atsText: '', error: chosen.length ? 'mismatch' : undefined, similarity: sim }
   const atsText = buildLines(items).map((l: Line) => l.items.map(i => i.str).join(' ')).join('\n')

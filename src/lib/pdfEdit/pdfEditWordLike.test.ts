@@ -187,6 +187,11 @@ describe('editOriginalPdf: new lines push the content below down', () => {
     expect(reasons(out.reports)).toEqual({ 'add:experience[0].bullets[2]': 'applied' })
     const text = await pageText(out.pdf!)
     expect(text).toContain('• Maintained Airflow DAGs and alerts • Monitored data quality with Great Expectations Technologies: Python, Spark, AWS PROJECTS')
+    const box = out.reports[0].boxes![0]
+    expect(box.page).toBe(0)
+    expect(box.y0).toBeLessThan(534)
+    expect(box.y1).toBeGreaterThan(534)
+    expect(box.x0).toBeLessThanOrEqual(56)
     const dy = (await yOf(pdf, 'PROJECTS')) - (await yOf(out.pdf!, 'PROJECTS'))
     expect(dy).toBeGreaterThan(10)
     expect(dy).toBeLessThan(20)
