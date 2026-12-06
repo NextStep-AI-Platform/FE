@@ -13,7 +13,7 @@ import fontkit from '@pdf-lib/fontkit'
 import type { CvStructured } from '../../types/cvStructured'
 import { cvLeaves, cvText, diffCv, type Replacement } from './diff'
 import { blankEdits, scanPage, spliceStream, writeStreams, type PageScan, type ShowOp, type StreamEdit } from './contentStream'
-import { columnAt, offsetAt, planShifts, shiftAnnotations, widenColumns, type Shift } from './reflow'
+import { columnAt, lineRightAt, offsetAt, planShifts, shiftAnnotations, widenColumns, type Shift } from './reflow'
 import { countTokens, tokens } from './normalize'
 import { locateLeaves, type Hit } from './locate'
 import { SPACE_EM, reusableFont, reusableWidth, type ReusableFont } from './fonts'
@@ -387,11 +387,13 @@ export async function editOriginalPdf(
       ...extent.map(x => x.ox1),
       ...pageItems.filter(it => Math.abs(it.x - extent[0].ox0) < 3 * size && Math.abs(it.y - firstY) < 15 * size).map(it => it.x + it.w),
     )
+    // A "Label: value" line has no other line starting at the value's x: use the text column it sits in.
+    const columnEdge = lineRightAt(source.items, scan.graphics, page, extent[0].ox0, firstY, size, columnRight)
     const slots = segs.map((sg, i) => {
       const x = extent[i].ox0
       const nextStart = Math.min(...pageItems.filter(it => Math.abs(it.y - sg.line.y) < 0.4 * sg.line.size
         && it.x >= extent[i].ox1 - 0.5 && untouched(it)).map(it => it.x), Infinity)
-      const right = Math.min(columnRight, nextStart - 0.3 * size, pageWidth - 0.5 * size)
+      const right = Math.min(i === 0 ? columnEdge : columnRight, nextStart - 0.3 * size, pageWidth - 0.5 * size)
       return { x, y: sg.ops[0].y0, width: right - x }
     })
     const gap = segs.length > 1 ? (segs[0].ops[0].y0 - segs[segs.length - 1].ops[0].y0) / (segs.length - 1) : 1.25 * size
@@ -463,8 +465,8 @@ export async function editOriginalPdf(
     const bulletX = bullet ? stream[ls].x0 : 0
     const bulletOp = bullet ? scan.ops.find(op => Math.abs(op.y0 - firstLine.y) < 0.4 * firstLine.size && op.x0 <= bulletX + 0.5 && op.x1 >= bulletX + 0.5) : undefined
     const pitch = itemPitch(ins, page, size) ?? linePitch(page, lastLine, size, textX) ?? 1.25 * size
-    const right = Math.min(pageWidth - 0.5 * size, Math.max(...source.items
-      .filter(it => it.page === page && Math.abs(it.x - textX) < 3 * size && Math.abs(it.y - firstLine.y) < 15 * size).map(it => it.x + it.w)))
+    const right = Math.min(pageWidth - 0.5 * size, lineRightAt(source.items, scan.graphics, page, textX, lastLine.y, size, Math.max(...source.items
+      .filter(it => it.page === page && Math.abs(it.x - textX) < 3 * size && Math.abs(it.y - firstLine.y) < 15 * size).map(it => it.x + it.w))))
     const width = right - textX
     if (width <= 3 * size) { fail('unfit'); continue }
     const typeset = await typesetter(first, ins.rep.next)

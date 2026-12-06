@@ -194,6 +194,17 @@ export function locateLeaves(leaves: Leaf[], stream: StreamChar[], lines: Line[]
         const fits = cands[i].filter(h => (!prev || h.s > prev.e) && (!next || h.e < next.s))
         return fits.length === 1 ? fits[0] : undefined
       })
+      // Fields inside one entry (name, tech line, bullets) come in any order in real CVs: a leaf still
+      // left out is placed when exactly one free candidate lies between the neighbouring entries.
+      const entryOf = (i: number) => /^\w+\[\d+\]/.exec(list[i][0])?.[0] ?? list[i][0]
+      picked = picked.map((hit, i) => {
+        if (hit || !cands[i].length) return hit
+        const prev = picked.slice(0, i).map((h, k) => (entryOf(k) !== entryOf(i) ? h : undefined)).reverse().find(Boolean)
+        const next = picked.slice(i + 1).map((h, k) => (entryOf(i + 1 + k) !== entryOf(i) ? h : undefined)).find(Boolean)
+        const taken = picked.filter((h): h is Hit => !!h)
+        const fits = cands[i].filter(h => (!prev || h.s > prev.e) && (!next || h.e < next.s) && !taken.some(t => h.s <= t.e && t.s <= h.e))
+        return fits.length === 1 ? fits[0] : undefined
+      })
       // Within the chain, a leaf with several candidates must also be the only one between its neighbours.
       picked = picked.map((hit, i) => {
         if (!hit || cands[i].length < 2) return hit

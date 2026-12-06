@@ -211,3 +211,20 @@ export function shiftAnnotations(page: PDFPage, pageIndex: number, shifts: Shift
     a.set(PDFName.of('Rect'), page.doc.context.obj([x0, y0 - o, x1, y1 - o]))
   }
 }
+
+/**
+ * Right edge available to a line starting at x (baseline y): the text column, widened to the
+ * section's heading rule above when the rule is wider and nothing but the odd short item (a
+ * right-aligned date) sits in the extra width between the rule and the line.
+ */
+export function lineRightAt(items: TextItem[], graphics: GraphicItem[], page: number, x: number, y: number, size: number, base: number): number {
+  const r = Math.max(base, columnAt(items, page, x, y + size, size)[1])
+  const rule = graphics
+    .filter(g => g.kind === 'path' && g.y1 - g.y0 < 3 && g.y0 > y && g.y0 - y < 250 && g.x0 <= x + 1 && g.x1 > r + COLUMN_GAP)
+    .sort((a, b) => a.y0 - b.y0)[0]
+  if (!rule) return r
+  const between = items.filter(it => it.page === page && it.y > y - 0.5 * size && it.y < rule.y0
+    && it.x + it.w > r + COLUMN_GAP && it.x < rule.x1 && it.str.trim())
+  if (between.length > 2 || between.some(it => it.str.trim().length > 20)) return r
+  return Math.max(r, rule.x1)
+}
