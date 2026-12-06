@@ -18,6 +18,7 @@ import BrandName from "../components/BrandName";
 import LogoMark from "../components/LogoMark";
 import AssetImage from "../components/AssetImage";
 import ScrollReveal from "../components/ScrollReveal";
+import FeedbackCarousel from "../components/FeedbackCarousel";
 import { PICTURE } from "../lib/picture";
 import { getBillingCatalog } from "../lib/api/billing";
 import type { BillingCatalog } from "../lib/api/billing";
@@ -496,6 +497,9 @@ export default function LandingPage() {
 					</div>
 				</div>
 			</section>
+
+			{/* ── TESTIMONIALS (minh họa) ── */}
+			<FeedbackCarousel />
 
 			{/* ── CTA BOTTOM ── */}
 			<section className="py-20 bg-ns-card/50">

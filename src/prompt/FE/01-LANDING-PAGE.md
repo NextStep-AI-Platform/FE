@@ -82,12 +82,12 @@ Do NOT separate into components — write everything in one file.
   - Features: 5 buổi phỏng vấn AI 1-1 (Voice/Text), Điều chỉnh độ khó (Dễ/Vừa/Khó), Báo cáo lỗi chi tiết + câu mẫu chuẩn chuyên gia, Bao gồm scan CV không giới hạn
   - CTA: "Mua gói VIP" (outline button)
 
-**5b. Testimonials carousel (2026-07-03)** — ngay **trước** stats bar
-- `FeedbackCarousel` + `src/data/testimonials.ts`
-- Avatar: `public/picture/user-1.png` … `user-5.png`
-- Desktop: viewport **overflow-hidden** — chỉ 3 card, card cố định **340px** cao
-- Auto-slide 5s (`transform` trái), nút `<` `>` ngoài khung, pause khi hover
-- Nội dung feedback trong `testimonials.ts`: văn phong thân thiện, ít thuật ngữ kỹ thuật
+**5b. Nhận xét minh họa (cập nhật 2026-12-06)** — giữa Bảng giá và CTA cuối trang; dùng lại trên `/about`
+- `FeedbackCarousel` (props `eyebrow`, `title`, `subtitle`, `className`) + `src/data/testimonials.ts`
+- Nội dung do đội viết dựa trên tính năng đang có (phân tích CV–JD, chỉnh sửa/xuất CV, gợi ý JD, gợi ý việc làm, phỏng vấn giọng nói, gói/thanh toán). **Không** dùng tên/ảnh/dữ liệu user thật, không ghi "trải nghiệm thật", không kèm sao/ngày; mỗi thẻ có nhãn "Minh họa"
+- Card: avatar chữ cái từ alias, persona, chip tính năng; desktop 3 card, cao **320px**, viewport overflow-hidden
+- Auto-slide 5s, pause khi hover; tắt auto-slide khi `prefers-reduced-motion`
+- Không khôi phục dải số liệu "10.000+ / 95%" chưa có bằng chứng
 
 **6. Social Proof / Stats Bar**
 - Full-width dark strip: 3 stats side by side

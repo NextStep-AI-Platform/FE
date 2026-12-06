@@ -5,6 +5,7 @@ import {
 import PublicNavbar from '../components/PublicNavbar'
 import AssetImage from '../components/AssetImage'
 import ScrollReveal from '../components/ScrollReveal'
+import FeedbackCarousel from '../components/FeedbackCarousel'
 import { PICTURE } from '../lib/picture'
 
 const values = [
@@ -108,6 +109,12 @@ export default function AboutPage() {
           ))}
         </div>
       </section>
+
+      <FeedbackCarousel
+        eyebrow="Góc nhìn người dùng"
+        title="Người dùng nói gì về NextStep AI"
+        className="pb-16"
+      />
 
       <section className="bg-ns-card border-t border-ns py-14">
         <div className="max-w-4xl mx-auto px-6 grid sm:grid-cols-3 gap-8 text-center">

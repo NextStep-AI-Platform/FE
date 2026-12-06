@@ -1,64 +1,79 @@
-import { pictureAsset } from '../lib/picture'
+/**
+ * Nhận xét minh họa cho Landing/About.
+ *
+ * Nội dung do đội NextStep viết dựa trên các tính năng đang có trong sản phẩm.
+ * Đây không phải đánh giá của người dùng thật: không dùng tên, ảnh hay dữ liệu
+ * của tài khoản thật, và UI luôn gắn nhãn "Minh họa".
+ */
+
+export const TESTIMONIAL_FEATURES = [
+  'Phân tích CV–JD',
+  'Chỉnh sửa & xuất CV',
+  'Gợi ý JD tự động',
+  'Gợi ý việc làm',
+  'Phỏng vấn giọng nói',
+  'Gói & thanh toán',
+] as const
+
+export type TestimonialFeature = (typeof TESTIMONIAL_FEATURES)[number]
 
 export interface Testimonial {
   id: string
-  name: string
-  role: string
-  avatar: string
-  rating: number
-  date: string
+  /** Ký hiệu viết tắt của persona minh họa, không phải tên người thật. */
+  alias: string
+  /** Mô tả persona: năm học, ngành, mục tiêu. */
+  persona: string
+  feature: TestimonialFeature
   content: string
 }
 
 export const TESTIMONIALS: Testimonial[] = [
   {
-    id: '1',
-    name: 'Lê Hoài Bảo Nhi',
-    role: 'Sinh viên năm 4 · CNTT · Chuẩn bị thực tập Data',
-    avatar: pictureAsset('user-1.png'),
-    rating: 5,
-    date: '12/06/2026',
+    id: 'cv-jd-analysis',
+    alias: 'B. N.',
+    persona: 'Sinh viên năm 4 · CNTT · Chuẩn bị thực tập Data',
+    feature: 'Phân tích CV–JD',
     content:
-      'Lần đầu nộp CV thực tập Data mà không biết JD cần gì — app chỉ thẳng chỗ CV còn thiếu, mình sửa xong quét lại điểm nhích lên rõ. Tuần sau có mail mời phỏng vấn, đúng kiểu cứu sinh viên năm cuối đang panic.',
+      'Dán JD thực tập Data vào là thấy ngay điểm khớp, phần ATS và mấy keyword CV còn thiếu. Phần nhận xét kinh nghiệm nói rõ chỗ nào chưa đủ bằng chứng, nên mình biết phải bổ sung gì thay vì sửa mò.',
   },
   {
-    id: '2',
-    name: 'Nguyễn Trần Hải Đăng',
-    role: 'Sinh viên năm 3 · BA · Target internship fintech',
-    avatar: pictureAsset('user-2.png'),
-    rating: 5,
-    date: '28/05/2026',
+    id: 'cv-editor-export',
+    alias: 'H. Đ.',
+    persona: 'Sinh viên năm 3 · Hệ thống thông tin · Intern BA',
+    feature: 'Chỉnh sửa & xuất CV',
     content:
-      'Tưởng CV ngành IT apply được mọi JD — app báo CV chưa khớp lắm và giải thích vì sao. Nhờ vậy mình chọn đúng JD intern BA thay vì ném CV lung tung, đỡ tốn cả tháng apply sai chỗ.',
+      'Thích nhất là được duyệt từng gợi ý sửa: cái nào hợp thì nhận, cái nào không đúng với mình thì bỏ. Chọn mẫu xong xem trước bản PDF rồi mới tải, nên file nộp đi đúng như mình thấy trên màn hình.',
   },
   {
-    id: '3',
-    name: 'Phạm An',
-    role: 'Sinh viên năm 4 · Quản trị KD · Tìm BD thực tập',
-    avatar: pictureAsset('user-3.png'),
-    rating: 4,
-    date: '03/06/2026',
+    id: 'auto-jd',
+    alias: 'P. A.',
+    persona: 'Sinh viên năm 4 · Quản trị kinh doanh · Tìm vị trí BD',
+    feature: 'Gợi ý JD tự động',
     content:
-      'Nhìn phát biết CV thiếu số liệu và vài ý quan trọng cho vị trí BD. Gợi ý sửa ngắn, dễ hiểu, không kiểu template chung chung trên mạng. Hợp mấy bạn muốn chỉnh CV nhanh trước mùa tuyển thực tập.',
+      'Lúc chưa có JD cụ thể, mình để hệ thống gợi ý JD dựa trên CV rồi chọn một tin để phân tích luôn. Đỡ phải lục từng trang tuyển dụng chỉ để có một JD mẫu so sánh.',
   },
   {
-    id: '4',
-    name: 'Tin Nguyen',
-    role: 'Sinh viên năm 3 · Kỹ thuật phần mềm · Fresher DE',
-    avatar: pictureAsset('user-4.png'),
-    rating: 5,
-    date: '18/05/2026',
+    id: 'job-recommendations',
+    alias: 'T. N.',
+    persona: 'Sinh viên năm 3 · Kỹ thuật phần mềm · Fresher Backend',
+    feature: 'Gợi ý việc làm',
     content:
-      'Scan CV với JD Big Data thì app bảo phần kỹ năng ổn nhưng kinh nghiệm còn mỏng — đúng ý mentor nói mà mình không tự thấy. Tự tính lại mốc thời gian làm project giúp ghi CV rõ hơn, giờ apply junior DE tự tin hơn hẳn.',
+      'Sau khi phân tích, tab Công việc phù hợp đưa ra các tin có link về trang gốc, ghi rõ nguồn, ngày đăng và hạn nộp. Tài khoản miễn phí cũng xem được, mình bấm thẳng sang trang tuyển dụng để nộp.',
   },
   {
-    id: '5',
-    name: 'Tôi là Bin',
-    role: 'Sinh viên năm 4 · Tài chính · Đi thực tập mùa hè',
-    avatar: pictureAsset('user-5.png'),
-    rating: 5,
-    date: '25/06/2026',
+    id: 'voice-interview',
+    alias: 'K. L.',
+    persona: 'Sinh viên năm 4 · Marketing · Phỏng vấn Content',
+    feature: 'Phỏng vấn giọng nói',
     content:
-      'Dùng bản free trước, thấy điểm và gợi ý sửa hợp lý nên lên Premium để xem thêm gợi ý khoá học. Luyện phỏng vấn VIP sau đó giúp bớt run khi phỏng vấn thật — recommend cho bạn năm 3–4 sắp ra trường.',
+      'Luyện phỏng vấn bằng giọng nói đúng kiểu có giờ chuẩn bị rồi mới trả lời. Mình được xem lại và sửa transcript trước khi chốt, cuối buổi có nhận xét cho từng câu nên biết câu nào trả lời còn lan man.',
+  },
+  {
+    id: 'plans-payment',
+    alias: 'M. T.',
+    persona: 'Sinh viên năm 4 · Tài chính · Thực tập mùa hè',
+    feature: 'Gói & thanh toán',
+    content:
+      'Dùng 3 lượt miễn phí mỗi tháng trước cho quen, thấy hợp thì mới nâng gói. Thanh toán bằng mã QR chuyển khoản, có mã đơn rõ ràng và trang tự cập nhật khi gói được kích hoạt.',
   },
 ]
