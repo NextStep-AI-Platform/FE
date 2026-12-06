@@ -266,6 +266,8 @@ export interface GraphicItem {
   ctm: Matrix
   /** Innermost q…Q group (index into PageScan.groups), or -1. */
   group: number
+  /** Fill color of a filled path. */
+  fill?: [number, number, number]
 }
 
 /** A q…Q block: its byte range, the CTM in force at "q", and its parent group. */
@@ -436,8 +438,8 @@ export function scanPage(doc: PDFDocument, page: PDFPage): PageScan {
 
     let opEndAt = 0
     const currentGroup = () => (groupStack.length ? groupStack[groupStack.length - 1] : -1)
-    const addGraphic = (kind: GraphicItem['kind'], start: number, end: number, box: [number, number, number, number]) =>
-      graphics.push({ stream: key, start, end, kind, x0: box[0], y0: box[1], x1: box[2], y1: box[3], ctm: gs.ctm, group: currentGroup() })
+    const addGraphic = (kind: GraphicItem['kind'], start: number, end: number, box: [number, number, number, number], fill?: [number, number, number]) =>
+      graphics.push({ stream: key, start, end, kind, x0: box[0], y0: box[1], x1: box[2], y1: box[3], ctm: gs.ctm, group: currentGroup(), ...(fill ? { fill } : {}) })
     for (let tok = lex.next(); tok; tok = lex.next()) {
       if (tok.t !== 'op') { operands.push(tok); continue }
       opStart = operands.length ? operands[0].s : tok.s
@@ -479,7 +481,8 @@ export function scanPage(doc: PDFDocument, page: PDFPage): PageScan {
         case 'S': case 's': case 'f': case 'F': case 'f*': case 'B': case 'B*': case 'b': case 'b*': case 'n': {
           if (pathStart >= 0 && pathPoints.length) {
             const kind = pendingClip ? 'clip' : tok.v === 'n' ? null : 'path'
-            if (kind) addGraphic(kind, pathStart, tok.e, bbox(pathPoints, gs.ctm))
+            const filled = kind === 'path' && !['S', 's'].includes(tok.v)
+            if (kind) addGraphic(kind, pathStart, tok.e, bbox(pathPoints, gs.ctm), filled ? gs.color : undefined)
           }
           pathStart = -1
           pathPoints = []

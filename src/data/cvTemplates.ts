@@ -74,6 +74,10 @@ export interface CvTemplateDef {
   photo: 'circle' | 'rounded' | 'none'
   /** How skill self-ratings are drawn. Forced to 'none' on ATS-friendly templates. */
   skillLevel: 'bar' | 'dots' | 'none'
+  /** Exact colors (hex) for a template made at runtime; the accent classes then read these CSS variables. */
+  colors?: { accent: string; tint: string }
+  /** Sidebar share of the page width (0..1) for a template made at runtime. */
+  sidebarWidth?: number
 }
 
 type StyleDefaults = Omit<CvTemplateDef,
@@ -325,6 +329,68 @@ export const CV_TEMPLATES: CvTemplateDef[] = RAW_TEMPLATES.map(t =>
   t.atsFriendly ? { ...t, photo: 'none', skillLevel: 'none' } : t)
 
 export const DEFAULT_TEMPLATE_ID: CvTemplateId = 'ats-classic'
+
+/** Look of an uploaded PDF CV, read by pdfEdit/styleExtract (no PDF code here). */
+export interface OriginalStyle {
+  /** Hex colors. */
+  accent: string
+  layout: 'single' | 'two-column'
+  sidebarPosition: 'left' | 'right'
+  /** Sidebar share of the page width (two-column only). */
+  sidebarWidth: number
+  sidebarStyle: 'plain' | 'filled' | 'tinted'
+  /** Sidebar background (filled/tinted only). */
+  sidebarColor?: string
+  font: 'sans' | 'serif'
+  headerAlign: 'left' | 'center'
+  /** Body text size in pt. */
+  bodySize: number
+  sectionOrder: CvSectionKey[]
+  photo: boolean
+}
+
+const mixWithWhite = (hex: string, share: number) => {
+  const n = parseInt(hex.slice(1), 16)
+  const ch = [n >> 16, (n >> 8) & 255, n & 255].map(c => Math.round(c + (255 - c) * share))
+  return `#${ch.map(c => c.toString(16).padStart(2, '0')).join('')}`
+}
+
+/**
+ * Hidden template that follows an uploaded PDF's look: columns, sidebar side/width/color, accent,
+ * font and section order. Not in the gallery and never exported as ATS DOCX; rendered and printed
+ * only in the "Dựng lại theo phong cách gốc" flow.
+ */
+export function originalMatchTemplate(style: OriginalStyle): CvTemplateDef {
+  const twoCol = style.layout === 'two-column'
+  const filled = twoCol && style.sidebarStyle === 'filled'
+  const tinted = twoCol && style.sidebarStyle === 'tinted'
+  const accent = filled && style.sidebarColor ? style.sidebarColor : style.accent
+  const tint = tinted && style.sidebarColor ? style.sidebarColor : mixWithWhite(style.accent, 0.88)
+  const order = [...style.sectionOrder, ...(['summary', 'experience', 'projects', 'education', 'skills', 'certifications', 'awards'] as CvSectionKey[])
+    .filter(k => !style.sectionOrder.includes(k))]
+  return {
+    ...BASE,
+    id: twoCol ? 'sidebar-navy' : 'ats-classic',
+    name: 'Phong cách gốc',
+    description: 'Dựng lại theo màu sắc, cột và font của file PDF gốc',
+    categories: [], atsFriendly: !twoCol && !style.photo,
+    sectionOrder: order,
+    accent: 'text-[color:var(--cv-accent)]', accentBg: 'bg-[color:var(--cv-accent)]',
+    accentBorder: 'border-[color:var(--cv-accent)]', accentTint: 'bg-[color:var(--cv-tint)]',
+    layout: style.layout,
+    sidebarPosition: style.sidebarPosition,
+    sidebarStyle: twoCol ? style.sidebarStyle : 'plain',
+    headerPlacement: twoCol ? (filled || tinted ? 'main' : 'top') : 'top',
+    headerStyle: style.headerAlign === 'center' ? 'center' : 'left',
+    contactInSidebar: filled || tinted,
+    font: style.font, headingFont: style.font,
+    density: style.bodySize < 10 ? 'compact' : 'normal',
+    photo: style.photo ? 'circle' : 'none',
+    skillLevel: 'none',
+    colors: { accent, tint },
+    sidebarWidth: twoCol ? Math.min(0.45, Math.max(0.22, style.sidebarWidth)) : undefined,
+  }
+}
 export const getTemplate = (id?: string | null) => CV_TEMPLATES.find(t => t.id === id) ?? CV_TEMPLATES[0]
 
 /** Sample data used only for gallery thumbnails. */

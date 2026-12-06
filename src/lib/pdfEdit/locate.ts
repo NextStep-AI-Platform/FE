@@ -29,6 +29,12 @@ const HEADINGS: Array<[section: string, re: RegExp]> = [
   ['languages', /^(ngoại ngữ|ngôn ngữ|languages)$/],
 ]
 
+/** Section a heading line names ("KINH NGHIỆM", "Skills:"…), if any. */
+export function headingOf(text: string): string | undefined {
+  const t = normText(text).replace(/[:：]\s*$/, '').toLocaleLowerCase('vi')
+  return HEADINGS.find(([, re]) => re.test(t))?.[0]
+}
+
 /** Section heading regions as [start, end) stream ranges. */
 export function headingRegions(stream: StreamChar[], lines: Line[]): Map<string, Array<[number, number]>> {
   const firstChar = new Map<number, number>()

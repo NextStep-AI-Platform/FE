@@ -60,3 +60,13 @@ export async function renderPdfPage(pdf: Uint8Array, pageIndex: number, canvas: 
     void task.destroy()
   }
 }
+
+/** Look of the uploaded PDF for the "Dựng lại theo phong cách gốc" template; null when unreadable. */
+export async function extractStyleInBrowser(file: File): Promise<import('../../data/cvTemplates').OriginalStyle | null> {
+  const [{ extractStyle }, pdfjs] = await Promise.all([import('./styleExtract'), loadPdfjs()])
+  try {
+    return await extractStyle(new Uint8Array(await file.arrayBuffer()), pdfjs)
+  } catch {
+    return null
+  }
+}

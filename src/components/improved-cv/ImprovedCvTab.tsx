@@ -5,6 +5,7 @@ import CvRenderer from '../cv-builder/CvRenderer'
 import CvForm from '../cv-builder/CvForm'
 import CvDownloadMenu, { type CvDownloadExtra } from '../cv-builder/CvDownloadMenu'
 import OriginalPdfExport, { type OriginalPdfExportHandle } from './OriginalPdfExport'
+import OriginalStyleRebuild from './OriginalStyleRebuild'
 import { isPdfUpload, pathLabel } from '../../lib/pdfEdit/labels'
 import { useCvHistory, useUndoShortcuts } from '../../hooks/useCvHistory'
 import { hasManualEdit } from '../../lib/cvEditing'
@@ -54,6 +55,7 @@ export default function ImprovedCvTab({ analysisId, result, localRevision, sourc
   const editCounter = useRef(0)
   const editorScope = useRef<HTMLDivElement>(null)
   const originalPdf = useRef<OriginalPdfExportHandle>(null)
+  const [rebuildFrom, setRebuildFrom] = useState<File | null>(null)
   const saveRef = useRef<(silent: boolean) => Promise<void>>(async () => {})
   const [reloadKey, setReloadKey] = useState(0)
   const [timedOut, setTimedOut] = useState(false)
@@ -386,7 +388,8 @@ export default function ImprovedCvTab({ analysisId, result, localRevision, sourc
         </div>}
         {isPdfUpload(sourceFile) && <OriginalPdfExport ref={originalPdf} original={data.originalStructured} edited={finalCv}
           sourceFile={sourceFile} onEditField={editField} keywords={keywords} pendingConfirm={pendingConfirm}
-          changes={data.changes.filter(c => decisions[c.id] && decisions[c.id].state !== 'rejected')} />}
+          changes={data.changes.filter(c => decisions[c.id] && decisions[c.id].state !== 'rejected')} onRebuild={setRebuildFrom} />}
+        {rebuildFrom && finalCv && <OriginalStyleRebuild file={rebuildFrom} cv={finalCv} onClose={() => setRebuildFrom(null)} />}
         {unresolved && (
           <p className="text-xs text-orange-500 flex items-center gap-1"><AlertCircle size={13} /> Còn nội dung "[Bổ sung nếu có...]" chưa sửa. Dòng đó sẽ bị bỏ khi tải về.</p>
         )}

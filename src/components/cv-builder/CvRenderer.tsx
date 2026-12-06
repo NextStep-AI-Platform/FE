@@ -1,19 +1,21 @@
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Link2, Mail, MapPin, Phone, type LucideIcon } from 'lucide-react'
 import type { CvStructured } from '../../types/cvStructured'
-import { getTemplate, type CvSectionKey } from '../../data/cvTemplates'
+import { getTemplate, type CvSectionKey, type CvTemplateDef } from '../../data/cvTemplates'
 
 type Slot = 'main' | 'side'
 interface ContactItem { icon: LucideIcon; text: string }
 
 /** Renders a CvStructured as a white "paper" (used in builder preview, improved CV tab and print). */
-export default function CvRenderer({ cv, templateId, highlightPaths, className = '' }: {
+export default function CvRenderer({ cv, templateId, template, highlightPaths, className = '' }: {
   cv: CvStructured
   templateId?: string | null
+  /** A template made at runtime (e.g. "Phong cách gốc"); wins over templateId. */
+  template?: CvTemplateDef
   highlightPaths?: Set<string>
   className?: string
 }) {
-  const t = getTemplate(templateId)
+  const t = template ?? getTemplate(templateId)
   const compact = t.density === 'compact'
   const twoCol = t.layout === 'two-column'
   const sideHasBg = twoCol && t.sidebarStyle !== 'plain'
@@ -367,7 +369,7 @@ export default function CvRenderer({ cv, templateId, highlightPaths, className =
       : <>{header}{sections(order, 'main')}</>
   } else {
     const right = t.sidebarPosition === 'right'
-    const grid = right ? 'sm:grid-cols-[2fr_1fr]' : 'sm:grid-cols-[1fr_2fr]'
+    const grid = t.sidebarWidth ? 'sm:grid-cols-[var(--cv-cols)]' : right ? 'sm:grid-cols-[2fr_1fr]' : 'sm:grid-cols-[1fr_2fr]'
     const mainKeys = order.filter(k => !side.includes(k))
     const sideKeys = order.filter(k => side.includes(k))
     const inv = isInv('side')
@@ -419,6 +421,12 @@ export default function CvRenderer({ cv, templateId, highlightPaths, className =
     }
   }
 
+  const side0 = t.sidebarWidth ?? 0
+  const rootStyle = (t.colors || side0 ? {
+    ...(t.colors ? { '--cv-accent': t.colors.accent, '--cv-tint': t.colors.tint } : {}),
+    ...(side0 ? { '--cv-cols': t.sidebarPosition === 'right' ? `${1 - side0}fr ${side0}fr` : `${side0}fr ${1 - side0}fr` } : {}),
+  } : undefined) as CSSProperties | undefined
+
   return (
     <article
       className={[
@@ -428,6 +436,7 @@ export default function CvRenderer({ cv, templateId, highlightPaths, className =
         bleed ? 'cv-bleed overflow-hidden' : pad,
         className,
       ].filter(Boolean).join(' ')}
+      style={rootStyle}
     >
       {body}
     </article>
