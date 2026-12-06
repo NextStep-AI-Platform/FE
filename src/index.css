@@ -402,6 +402,11 @@ html.light .gradient-text {
   /* Full-bleed templates pad their inner blocks instead of the paper. */
   .cv-print.cv-bleed { padding: 0 !important; }
   .cv-print .cv-hl, .cv-print mark { background: transparent !important; }
+  /* Long links/bullets wrap; split between items, not through one job or project. */
+  .cv-print p, .cv-print li, .cv-print span { overflow-wrap: anywhere; }
+  .cv-print section { break-inside: auto !important; }
+  .cv-print section > h3 { break-after: avoid; }
+  .cv-print li, .cv-print section > div > div { break-inside: avoid; }
   .no-print { display: none !important; }
   @page { size: A4; margin: 0; }
 }
