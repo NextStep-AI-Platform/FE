@@ -25,7 +25,19 @@ export type FontKind = FontFamily | `${FontFamily}-bold`
 export type Reason = 'applied' | 'not-found' | 'ambiguous' | 'unfit' | 'unsupported' | 'unverified'
 
 /** A place in the PDF where an ambiguous value appears; `s` identifies it for `PdfEditOptions.picks`. */
-export interface Candidate { s: number; page: number; context: string }
+export interface Candidate {
+  /** Pass this back in `PdfEditOptions.picks`. */
+  s: number
+  e: number
+  /** 1-based page number. */
+  page: number
+  context: string
+  /** The context split around the match, for highlighting. */
+  before: string
+  match: string
+  after: string
+  box?: Box
+}
 
 export interface ChangeReport extends Replacement {
   reason: Reason
@@ -132,6 +144,9 @@ export function wrapText(text: string, widths: number[], measure: (s: string) =>
 
 const textOf = (stream: StreamChar[], from: number, to: number) =>
   stream.slice(Math.max(0, from), to + 1).map(c => c.ch).join('')
+/** Original characters (not normalized), for text that is drawn again. */
+const rawTextOf = (stream: StreamChar[], from: number, to: number) =>
+  stream.slice(Math.max(0, from), to + 1).map(c => c.raw ?? c.ch).join('')
 
 export async function editOriginalPdf(
   bytes: Uint8Array, original: CvStructured, edited: CvStructured, deps: PdfEditDeps, opts: PdfEditOptions = {},
@@ -180,10 +195,12 @@ export async function editOriginalPdf(
   }
   const lineOf = (k: number) => stream[Math.min(Math.max(k, 0), stream.length - 1)].line
   const lineStart = (k: number) => { let i = k; while (i > 0 && stream[i - 1].line === stream[k].line) i--; return i }
-  const candidatesOf = (hits: Hit[]): Candidate[] => hits.slice(0, 8).map(h => ({
-    s: h.s, page: lines[lineOf(h.s)].page + 1,
-    context: `${h.s > 40 ? '…' : ''}${textOf(stream, h.s - 40, h.e + 40).trim()}${h.e + 40 < stream.length - 1 ? '…' : ''}`,
-  }))
+  const candidatesOf = (hits: Hit[]): Candidate[] => hits.slice(0, 8).map(h => {
+    const before = `${h.s > 40 ? '…' : ''}${rawTextOf(stream, h.s - 40, h.s - 1).trimStart()}`
+    const match = rawTextOf(stream, h.s, h.e)
+    const after = `${rawTextOf(stream, h.e + 1, h.e + 40).trimEnd()}${h.e + 40 < stream.length - 1 ? '…' : ''}`
+    return { s: h.s, e: h.e, page: lines[lineOf(h.s)].page + 1, context: `${before}${match}${after}`, before, match, after }
+  })
   const located = (list: string) => leaves.filter(([p]) => p.startsWith(`${list}[`))
     .map(([path]) => ({ path, hit: locs.get(path)?.hit })).filter((x): x is { path: string; hit: Hit } => !!x.hit)
     .sort((a, b) => a.hit.s - b.hit.s)
@@ -319,11 +336,11 @@ export async function editOriginalPdf(
     let rebuilt = ''
     let k = s
     for (const g of [...group].sort((a, b) => a.s - b.s || a.e - b.e)) {
-      if (g.s > k) rebuilt += textOf(stream, k, g.s - 1)
+      if (g.s > k) rebuilt += rawTextOf(stream, k, g.s - 1)
       rebuilt += g.text
       k = Math.max(k, g.e + 1)
     }
-    if (k <= e) rebuilt += textOf(stream, k, e)
+    if (k <= e) rebuilt += rawTextOf(stream, k, e)
 
     const real = stream.slice(s, e + 1).map((c, i) => ({ c, k: s + i })).filter(x => x.c.item !== null)
     const lineIds = [...new Set(real.map(x => x.c.line))].sort((a, b) => a - b)
@@ -366,8 +383,8 @@ export async function editOriginalPdf(
       else messy = true
     })
     if (messy) { fail('unsupported', 'Dòng chứa nội dung khác xen kẽ'); continue }
-    const prefix = prefixStart < s ? textOf(stream, prefixStart, s - 1) : ''
-    const suffix = suffixEnd > e ? textOf(stream, e + 1, suffixEnd) : ''
+    const prefix = prefixStart < s ? rawTextOf(stream, prefixStart, s - 1) : ''
+    const suffix = suffixEnd > e ? rawTextOf(stream, e + 1, suffixEnd) : ''
     const content = `${prefix}${rebuilt}${suffix}`.replace(/\s+/g, ' ').trim()
 
     const first = segs[0].ops.reduce((a, b) => (b.x0 < a.x0 ? b : a))
@@ -460,7 +477,7 @@ export async function editOriginalPdf(
     const size = first.size
     const pageWidth = probe.getPage(page).getWidth()
     const ls = lineStart(ins.anchor.s)
-    const lead = textOf(stream, ls, ins.anchor.s - 1)
+    const lead = rawTextOf(stream, ls, ins.anchor.s - 1)
     const bullet = BULLET_ONLY.test(lead) && lead.trim() ? lead.trim() : ''
     const bulletX = bullet ? stream[ls].x0 : 0
     const bulletOp = bullet ? scan.ops.find(op => Math.abs(op.y0 - firstLine.y) < 0.4 * firstLine.size && op.x0 <= bulletX + 0.5 && op.x1 >= bulletX + 0.5) : undefined
@@ -617,7 +634,8 @@ export async function editOriginalPdf(
     const box = own && appliedBox.get(own)
     if (box && r.reason === 'applied') return { ...r, boxes: [box] }
     const where = locs.get(r.path)?.hit ?? (r.after ? locs.get(r.after)?.hit : undefined) ?? (r.before ? locs.get(r.before)?.hit : undefined)
-    return { ...r, boxes: hitBoxes(where) }
+    const candidates = r.candidates?.map(c => ({ ...c, box: hitBoxes({ s: c.s, e: c.e })[0] }))
+    return { ...r, boxes: hitBoxes(where), ...(candidates ? { candidates } : {}) }
   })
 
   if (!out || !items) return { status: chosen.length ? 'failed' : 'nothing', reports: sorted, atsText: '', error: chosen.length ? 'mismatch' : undefined, similarity: sim }

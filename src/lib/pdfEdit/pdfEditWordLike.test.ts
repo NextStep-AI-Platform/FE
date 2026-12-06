@@ -143,6 +143,11 @@ describe('editOriginalPdf on a Word-like CV', () => {
     expect(second.reports.map(r => r.reason)).toEqual(['applied'])
     const text = await pageText(second.pdf!)
     expect(text).toContain('FPT University HCMC - Software Engineering')
+    // The redrawn rest of the line keeps its original characters (the en dash, not a hyphen).
+    const { items } = await extractItems(deps.pdfjs, second.pdf!)
+    expect(items.map(i => i.str).join(' ')).toContain('HCMC – Software Engineering')
+    expect(rep.candidates![0].match).toBe('FPT University')
+    expect(rep.candidates![0].box?.page).toBe(0)
     expect(text).toContain('Exchange semester hosted by FPT University')
   })
 

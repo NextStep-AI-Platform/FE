@@ -47,6 +47,13 @@ export default function PdfPagePreview({ pdf, marks, page, onPage, focus }: {
     return () => { cancelled = true }
   }, [pdf, page, width])
 
+  // Bring the focused box into view inside the scrolling preview.
+  useEffect(() => {
+    if (!focus || !geom) return
+    const el = wrap.current?.querySelector<HTMLElement>(`[data-mark="${CSS.escape(focus)}"]`)
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [focus, geom, page])
+
   const pages = geom?.pages ?? 1
   const onThisPage = marks.filter(m => m.box.page === page)
   return (
@@ -71,7 +78,7 @@ export default function PdfPagePreview({ pdf, marks, page, onPage, focus }: {
             const s = geom.scale
             const pad = 2
             return (
-              <div key={m.key} title={m.title}
+              <div key={m.key} title={m.title} data-mark={m.key}
                 className={`absolute rounded-sm pointer-events-auto ${m.tone === 'ok' ? 'border-green-500 bg-green-500/10' : 'border-orange-500 bg-orange-500/10'} ${focus === m.key ? 'border-[3px] animate-pulse' : 'border-2'}`}
                 style={{
                   left: m.box.x0 * s - pad, top: (geom.height - m.box.y1) * s - pad,

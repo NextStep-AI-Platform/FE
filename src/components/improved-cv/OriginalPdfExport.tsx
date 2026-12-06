@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import { AlertCircle, Check, ChevronDown, FileText, Loader2, Palette, X } from 'lucide-react'
 import type { CvChange, CvStructured } from '../../types/cvStructured'
-import type { ChangeReport, PdfEditOutcome } from '../../lib/pdfEdit'
+import type { Box, ChangeReport, PdfEditOutcome } from '../../lib/pdfEdit'
 import {
   ERROR_LABEL, REASON_LABEL, REASON_ORDER, editedPdfName, groupByChange, jdMatch, markKeywords, pathLabel,
 } from '../../lib/pdfEdit/labels'
@@ -55,6 +55,7 @@ export default function OriginalPdfExport({ ref, original, edited, sourceFile, o
   const [view, setView] = useState<'after' | 'before'>('after')
   const [page, setPage] = useState(0)
   const [focus, setFocus] = useState<string | null>(null)
+  const [candidateFocus, setCandidateFocus] = useState<Box | null>(null)
 
   useImperativeHandle(ref, () => ({ pick: () => input.current?.click() }), [])
 
@@ -126,23 +127,29 @@ export default function OriginalPdfExport({ ref, original, edited, sourceFile, o
   const offerRebuild = !!onRebuild && !!result && reports.length > 0 && appliedShare < REBUILD_THRESHOLD
   const match = result && keywords.length ? jdMatch(result.outcome.atsText, keywords) : null
 
-  const marks: PreviewMark[] = view === 'after' && result?.outcome.pdf
-    ? reports.flatMap(r => (r.boxes ?? []).map((box, i) => ({
-      box, key: `${keyOf(r)}#${i}`, tone: r.reason === 'applied' ? 'ok' as const : 'warn' as const,
-      title: `${pathLabel(r.path)} · ${REASON_LABEL[r.reason]}`,
-    })))
-    : []
+  const marks: PreviewMark[] = [
+    ...(view === 'after' && result?.outcome.pdf
+      ? reports.flatMap(r => (r.boxes ?? []).map((box, i) => ({
+        box, key: `${keyOf(r)}#${i}`, tone: r.reason === 'applied' ? 'ok' as const : 'warn' as const,
+        title: `${pathLabel(r.path)} · ${REASON_LABEL[r.reason]}`,
+      })))
+      : []),
+    ...(candidateFocus && (view === 'after' || !result?.outcome.pdf)
+      ? [{ box: candidateFocus, key: 'candidate', tone: 'warn' as const, title: 'Vị trí đang chọn' }] : []),
+  ]
   const show = (r: ChangeReport) => {
     const box = r.boxes?.[0]
     if (!box) return
     setView('after')
     setPage(box.page)
     setFocus(`${keyOf(r)}#0`)
+    setCandidateFocus(null)
   }
   const applyPicks = () => {
     if (!result) return
     void run(result.file, { ...picks, ...choice })
     setChoice({})
+    setCandidateFocus(null)
   }
 
   return (
@@ -218,8 +225,11 @@ export default function OriginalPdfExport({ ref, original, edited, sourceFile, o
                         {r.candidates.map(c => (
                           <label key={c.s} className="flex gap-1.5 items-start cursor-pointer">
                             <input type="radio" name={`pick-${r.path}`} checked={choice[r.path] === c.s}
-                              onChange={() => setChoice(ch => ({ ...ch, [r.path]: c.s }))} className="mt-0.5" />
-                            <span className="text-ns-secondary">Trang {c.page + 1}: <span className="text-ns-faint">…{c.context}…</span></span>
+                              onChange={() => {
+                                setChoice(ch => ({ ...ch, [r.path]: c.s }))
+                                if (c.box) { setView(result.outcome.pdf ? 'after' : 'before'); setPage(c.box.page); setCandidateFocus(c.box) }
+                              }} className="mt-0.5" />
+                            <span className="text-ns-secondary">Trang {c.page}: <span className="text-ns-faint">{c.before}<b className="text-ns-primary">{c.match}</b>{c.after}</span></span>
                           </label>
                         ))}
                       </fieldset>}
@@ -243,7 +253,7 @@ export default function OriginalPdfExport({ ref, original, edited, sourceFile, o
           ))}
         </div>
         <PdfPagePreview pdf={view === 'after' && result.outcome.pdf ? result.outcome.pdf : result.source}
-          marks={marks} page={page} onPage={setPage} focus={focus} />
+          marks={marks} page={page} onPage={setPage} focus={candidateFocus ? 'candidate' : focus} />
 
         {previewUrl ? <>
           <a href={previewUrl} target="_blank" rel="noopener noreferrer" className="text-blue-400 text-xs underline">Mở bản xem trước trong tab mới</a>

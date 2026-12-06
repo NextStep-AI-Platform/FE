@@ -94,7 +94,11 @@ export function buildLines(items: TextItem[]): Line[] {
 }
 
 /** One normalized character of the page text; virtual spaces have no item. */
-export interface StreamChar { ch: string; line: number; item: number | null; x0: number; x1: number }
+export interface StreamChar {
+  ch: string; line: number; item: number | null; x0: number; x1: number
+  /** The character as drawn, when normalization changed it (an en dash, a curly quote). */
+  raw?: string
+}
 
 /**
  * Lines are joined with a space; items on a line get a space between them only when there is
@@ -116,7 +120,7 @@ export function buildStream(lines: Line[]): StreamChar[] {
         const c = normChar(raw)
         if (!c) return
         if (c === ' ') { pushSpace(li, it.x + step * k); return }
-        out.push({ ch: c, line: li, item: ii, x0: it.x + step * k, x1: it.x + step * (k + 1) })
+        out.push({ ch: c, line: li, item: ii, x0: it.x + step * k, x1: it.x + step * (k + 1), ...(raw !== c ? { raw } : {}) })
       })
       prevEnd = it.x + it.w
     })
