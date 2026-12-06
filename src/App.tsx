@@ -19,6 +19,7 @@ import PaymentPage from './pages/PaymentPage'
 import ProfilePage from './pages/ProfilePage'
 import { useApp } from './contexts/AppContext'
 import { useTheme } from './contexts/ThemeContext'
+import UsageFeedbackHost from './components/feedback/UsageFeedbackPrompt'
 
 function ThemeBridge() {
   const { isAuthenticated } = useApp()
@@ -33,6 +34,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <ThemeBridge />
+      <UsageFeedbackHost />
       <Routes>
         <Route element={<RootLayout />}>
           <Route path="/" element={<LandingPage />} />
