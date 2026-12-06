@@ -11,6 +11,29 @@ export const emptyCv = (): CvStructured => ({
   awards: [],
 })
 
+const AVATAR_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/
+export const MAX_AVATAR_LENGTH = 60_000
+/** Only small inline JPEG/PNG/WebP data URLs are accepted (same rule as BE). */
+export const isValidAvatar = (v: unknown): v is string =>
+  typeof v === 'string' && v.length <= MAX_AVATAR_LENGTH && AVATAR_RE.test(v)
+
+function cleanLevels(raw: unknown, keep?: Set<string>): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out: Record<string, number> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    const n = Math.round(Number(v))
+    if (k.trim() && n >= 1 && n <= 5 && (!keep || keep.has(k))) out[k] = n
+  }
+  return out
+}
+
+/** The CV without photo/ratings: what counts as "content" for emptiness, length and keywords. */
+export function textOnly(cv: CvStructured): CvStructured {
+  const { avatar: _a, ...personal } = cv.personal
+  const { levels: _l, ...skills } = cv.skills
+  return { ...cv, personal, skills }
+}
+
 /** Fill missing fields so partial data from BE/localStorage is safe to render. */
 export function normalizeCv(raw: unknown): CvStructured {
   const base = emptyCv()
@@ -19,7 +42,10 @@ export function normalizeCv(raw: unknown): CvStructured {
   const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
   const strs = (v: unknown): string[] => arr<unknown>(v).filter((x): x is string => typeof x === 'string')
   return {
-    personal: { ...base.personal, ...(r.personal ?? {}), links: strs(r.personal?.links) },
+    personal: {
+      ...base.personal, ...(r.personal ?? {}), links: strs(r.personal?.links),
+      avatar: isValidAvatar(r.personal?.avatar) ? (r.personal?.avatar as string) : undefined,
+    },
     summary: typeof r.summary === 'string' ? r.summary : '',
     experience: arr<Partial<CvStructured['experience'][number]>>(r.experience).map(e => ({
       company: '', role: '', start: '', end: '', current: false, ...e, bullets: strs(e?.bullets),
@@ -32,6 +58,7 @@ export function normalizeCv(raw: unknown): CvStructured {
     })),
     skills: {
       technical: strs(r.skills?.technical), soft: strs(r.skills?.soft), languages: strs(r.skills?.languages),
+      levels: cleanLevels(r.skills?.levels),
     },
     certifications: arr<Partial<CvStructured['certifications'][number]>>(r.certifications).map(c => ({ name: '', issuer: '', year: '', ...c })),
     awards: arr<Partial<CvStructured['awards'][number]>>(r.awards).map(a => ({ title: '', year: '', description: '', ...a })),
@@ -46,11 +73,12 @@ const hasText = (v: unknown): boolean =>
 
 /** Count filled sections for the "x/8 mục" badge. */
 export function filledSections(cv: CvStructured): { filled: number; total: number } {
+  cv = textOnly(cv)
   const parts = [cv.personal, cv.summary, cv.experience, cv.projects, cv.education, cv.skills, cv.certifications, cv.awards]
   return { filled: parts.filter(hasText).length, total: parts.length }
 }
 
-export const isCvEmpty = (cv: CvStructured) => !hasText(cv)
+export const isCvEmpty = (cv: CvStructured) => !hasText(textOnly(cv))
 
 /** Rough visible-text length, used for a soft "CV khá ngắn" warning only. */
 export function approxLength(cv: CvStructured): number {
@@ -60,7 +88,7 @@ export function approxLength(cv: CvStructured): number {
     else if (Array.isArray(v)) v.forEach(walkText)
     else if (v && typeof v === 'object') Object.values(v).forEach(walkText)
   }
-  walkText(cv)
+  walkText(textOnly(cv))
   return n
 }
 
@@ -73,7 +101,13 @@ export function compactCv(cv: CvStructured): CvStructured {
     experience: cv.experience.map(e => ({ ...e, bullets: clean(e.bullets) })).filter(hasText),
     projects: cv.projects.map(p => ({ ...p, tech: clean(p.tech), bullets: clean(p.bullets) })).filter(hasText),
     education: cv.education.filter(hasText),
-    skills: { technical: clean(cv.skills.technical), soft: clean(cv.skills.soft), languages: clean(cv.skills.languages) },
+    skills: (() => {
+      const technical = clean(cv.skills.technical)
+      const soft = clean(cv.skills.soft)
+      const languages = clean(cv.skills.languages)
+      const levels = cleanLevels(cv.skills.levels, new Set([...technical, ...soft, ...languages]))
+      return { technical, soft, languages, ...(Object.keys(levels).length ? { levels } : {}) }
+    })(),
     certifications: cv.certifications.filter(hasText),
     awards: cv.awards.filter(hasText),
   }
@@ -138,7 +172,7 @@ export const hasPlaceholder = (v: string | string[] | null | undefined) =>
 
 /** Keyword coverage of a CV (no LLM), for the before/after indicator. */
 export function keywordCoverage(cv: CvStructured, keywords: string[]) {
-  const text = JSON.stringify(cv).toLowerCase()
+  const text = JSON.stringify(textOnly(cv)).toLowerCase()
   const unique = Array.from(new Set(keywords.map(k => k.trim().toLowerCase()).filter(Boolean)))
   const hit = unique.filter(k => text.includes(k)).length
   return { hit, total: unique.length }

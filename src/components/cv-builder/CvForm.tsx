@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2, X } from 'lucide-react'
+import { useRef, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, Camera, ChevronDown, Plus, Trash2, X } from 'lucide-react'
+import { MAX_AVATAR_LENGTH } from '../../lib/cvStructured'
 import type {
   CvAward, CvCertification, CvEducation, CvExperience, CvProject, CvStructured,
 } from '../../types/cvStructured'
@@ -46,6 +47,7 @@ export default function CvForm({ value, onChange }: { value: CvStructured; onCha
   return (
     <div className="space-y-3">
       <Accordion title="Thông tin cá nhân" done={filled(p)} defaultOpen>
+        <AvatarInput value={p.avatar} onChange={avatar => setPersonal({ avatar })} />
         <Grid>
           <Field label="Họ và tên" value={p.fullName} onChange={v => setPersonal({ fullName: v })} />
           <Field label="Chức danh" value={p.title} onChange={v => setPersonal({ title: v })} placeholder="VD: Backend Developer" />
@@ -114,6 +116,11 @@ export default function CvForm({ value, onChange }: { value: CvStructured; onCha
         <ChipInput label="Chuyên môn" value={value.skills.technical} onChange={v => update('skills', { ...value.skills, technical: v })} />
         <ChipInput label="Kỹ năng mềm" value={value.skills.soft} onChange={v => update('skills', { ...value.skills, soft: v })} />
         <ChipInput label="Ngoại ngữ" value={value.skills.languages} onChange={v => update('skills', { ...value.skills, languages: v })} />
+        <SkillLevels
+          skills={[...value.skills.technical, ...value.skills.soft, ...value.skills.languages]}
+          levels={value.skills.levels ?? {}}
+          onChange={levels => update('skills', { ...value.skills, levels })}
+        />
       </Accordion>
 
       <Accordion title="Chứng chỉ" done={filled(value.certifications)} count={value.certifications.length}>
@@ -263,5 +270,108 @@ function AddBtn({ onClick, children }: { onClick: () => void; children: ReactNod
       className="w-full border border-dashed border-ns rounded-lg py-2 text-xs text-ns-muted hover:text-blue-500 hover:border-blue-500/50 flex items-center justify-center gap-1 cursor-pointer">
       <Plus size={14} /> {children}
     </button>
+  )
+}
+
+const AVATAR_SIZE = 256
+
+/** Center-crop to a square and shrink to a small JPEG so it fits in the CV JSON. */
+async function toAvatarDataUrl(file: File): Promise<string> {
+  const url = URL.createObjectURL(file)
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image()
+      el.onload = () => resolve(el)
+      el.onerror = () => reject(new Error('decode'))
+      el.src = url
+    })
+    const side = Math.min(img.naturalWidth, img.naturalHeight)
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = AVATAR_SIZE
+    const ctx = canvas.getContext('2d')
+    if (!ctx || !side) throw new Error('canvas')
+    ctx.fillStyle = '#fff' // transparent PNGs would turn black in JPEG
+    ctx.fillRect(0, 0, AVATAR_SIZE, AVATAR_SIZE)
+    ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, AVATAR_SIZE, AVATAR_SIZE)
+    for (const q of [0.85, 0.7, 0.55, 0.4]) {
+      const data = canvas.toDataURL('image/jpeg', q)
+      if (data.length <= MAX_AVATAR_LENGTH) return data
+    }
+    throw new Error('too-large')
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+function AvatarInput({ value, onChange }: { value?: string; onChange: (v: string | undefined) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [error, setError] = useState('')
+  const pick = async (file?: File) => {
+    if (!file) return
+    setError('')
+    if (!file.type.startsWith('image/')) { setError('Vui lòng chọn một file ảnh.'); return }
+    if (file.size > 10 * 1024 * 1024) { setError('Ảnh tối đa 10 MB.'); return }
+    try { onChange(await toAvatarDataUrl(file)) } catch { setError('Không đọc được ảnh này, hãy thử ảnh khác.') }
+  }
+  return (
+    <div className="flex items-center gap-3 mb-3">
+      <button type="button" onClick={() => input.current?.click()} aria-label="Chọn ảnh đại diện"
+        className="w-16 h-16 rounded-full overflow-hidden border border-ns bg-ns-raised flex items-center justify-center text-ns-faint cursor-pointer hover:border-blue-500/50 shrink-0">
+        {value ? <img src={value} alt="" className="w-full h-full object-cover" /> : <Camera size={20} />}
+      </button>
+      <div className="min-w-0">
+        <div className="flex gap-2">
+          <button type="button" onClick={() => input.current?.click()} className="text-xs text-blue-500 hover:underline cursor-pointer">
+            {value ? 'Đổi ảnh' : 'Thêm ảnh đại diện'}
+          </button>
+          {value && (
+            <button type="button" onClick={() => onChange(undefined)} className="text-xs text-ns-faint hover:text-red-400 cursor-pointer">Xóa ảnh</button>
+          )}
+        </div>
+        <p className="text-ns-faint text-[11px] mt-0.5">Không bắt buộc. Mẫu ATS-friendly sẽ không hiển thị ảnh.</p>
+        {error && <p className="text-red-400 text-[11px] mt-0.5">{error}</p>}
+      </div>
+      <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
+        onChange={e => { void pick(e.target.files?.[0]); e.target.value = '' }} />
+    </div>
+  )
+}
+
+const LEVEL_LABELS = ['Cơ bản', 'Khá', 'Tốt', 'Rất tốt', 'Thành thạo']
+
+/** Optional 1–5 rating per skill; clicking the current level clears it. */
+function SkillLevels({ skills, levels, onChange }: {
+  skills: string[]; levels: Record<string, number>; onChange: (v: Record<string, number>) => void
+}) {
+  const unique = Array.from(new Set(skills.map(s => s.trim()).filter(Boolean)))
+  if (!unique.length) return null
+  const set = (skill: string, n: number) => {
+    const next = { ...levels }
+    if (next[skill] === n) delete next[skill]
+    else next[skill] = n
+    onChange(next)
+  }
+  return (
+    <div>
+      <span className="text-ns-secondary text-xs block mb-1">Mức độ (không bắt buộc, chỉ hiện ở mẫu có thanh kỹ năng)</span>
+      <div className="space-y-1">
+        {unique.map(skill => (
+          <div key={skill} className="flex items-center justify-between gap-3">
+            <span className="text-sm text-ns-primary truncate">{skill}</span>
+            <div className="flex items-center gap-1 shrink-0" role="radiogroup" aria-label={`Mức độ ${skill}`}>
+              {LEVEL_LABELS.map((label, i) => {
+                const n = i + 1
+                const on = (levels[skill] ?? 0) >= n
+                return (
+                  <button key={n} type="button" role="radio" aria-checked={levels[skill] === n} title={label} aria-label={label}
+                    onClick={() => set(skill, n)}
+                    className={`w-5 h-2.5 rounded-sm cursor-pointer transition ${on ? 'bg-blue-500' : 'bg-ns-raised hover:bg-blue-500/30'}`} />
+                )
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }
