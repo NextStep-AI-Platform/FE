@@ -1,9 +1,10 @@
+import type { JobEvidence } from '../jobEvidence'
 import { apiRequest } from './client'
 import { USE_API } from '../config'
 import { MOCK_JD_SUGGESTIONS, mockJdText } from '../../data/mockJdSuggestions'
 import type { CvStructured } from '../../types/cvStructured'
 
-export interface JdSuggestion {
+export interface JdSuggestion extends JobEvidence {
   postingId: string
   title: string
   company: string
@@ -17,7 +18,7 @@ export interface JdSuggestion {
   why: string[]
   excerpt: string
   postedAt: string | null
-  expiresAt: string
+  expiresAt: string | null
 }
 
 export interface JdSuggestionsResponse {
@@ -36,7 +37,7 @@ export interface JdSuggestionsResponse {
   items: JdSuggestion[]
 }
 
-export interface JdDetail {
+export interface JdDetail extends JobEvidence {
   postingId: string
   title: string
   company: string

@@ -1,6 +1,7 @@
+import type { JobEvidence } from '../jobEvidence'
 import { apiRequest } from './client'
 
-export interface CompanySuggestion {
+export interface CompanySuggestion extends JobEvidence {
   company: string
   title: string
   location: string | null
@@ -12,8 +13,8 @@ export interface CompanySuggestion {
   description: string | null
   attribution: string
   observedAt: string
-  verifiedAt: string
-  expiresAt: string
+  verifiedAt: string | null
+  expiresAt: string | null
   why: string[]
 }
 

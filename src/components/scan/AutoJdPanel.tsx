@@ -1,3 +1,4 @@
+import { evidenceLabel, expiryLabel, evidenceDates } from '../../lib/jobEvidence'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertCircle, FileSearch, Loader2, RefreshCw, Search, X } from 'lucide-react'
@@ -105,6 +106,8 @@ export default function AutoJdPanel({ hasCv, state, stale, selectedId, onSearch,
               <div className="min-w-0">
                 <p className="text-ns-primary font-medium">{detail.title}</p>
                 <p className="text-ns-faint text-xs">{detail.company}{detail.attribution ? ` · ${detail.attribution}` : ''}</p>
+                <p className="text-ns-muted text-xs">{evidenceLabel(detail)} · {expiryLabel(detail)}</p>
+                <p className="text-ns-faint text-xs">{evidenceDates(detail)}</p>
               </div>
               <button type="button" onClick={() => setDetail(null)} aria-label="Đóng" className="p-1.5 rounded-lg hover:bg-ns-raised cursor-pointer text-ns-muted"><X size={16} /></button>
             </div>

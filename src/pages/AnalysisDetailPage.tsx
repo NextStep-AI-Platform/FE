@@ -1,3 +1,4 @@
+import { evidenceLabel, expiryLabel, evidenceDates } from '../lib/jobEvidence'
 import { useState, useEffect } from 'react'
 import { useNavigate, useParams, Link } from 'react-router-dom'
 import {
@@ -608,8 +609,8 @@ export default function AnalysisDetailPage() {
             {!USE_API ? <p className="text-ns-muted text-sm">Chưa có catalog tin tuyển dụng đã xác minh trong chế độ demo.</p> :
               companyLoading ? <p role="status" className="text-ns-muted text-sm">Đang kiểm tra tin tuyển dụng…</p> :
               companyError ? <p role="alert" className="text-red-400 text-sm">{companyError} <button className="underline" onClick={() => setCompanyReload(value => value + 1)}>Thử lại</button></p> :
-              companySuggestions?.status === 'disabled' ? <p className="text-ns-muted text-sm">Gợi ý từ tin tuyển dụng đã xác minh chưa được mở cho tài khoản này.</p> :
-              !companySuggestions?.items.length ? <p className="text-ns-muted text-sm">{companySuggestions?.emptyReason === 'no_role_match' ? 'Catalog có tin đã xác minh, nhưng chưa có tin phù hợp với nghề và kỹ năng của phân tích này.' : 'Hiện chưa có tin còn mở và đã xác minh trong catalog. Vui lòng quay lại sau.'}</p> :
+              companySuggestions?.status === 'disabled' ? <p className="text-ns-muted text-sm">Gợi ý từ tin tuyển dụng chưa được mở cho tài khoản này.</p> :
+              !companySuggestions?.items.length ? <p className="text-ns-muted text-sm">{companySuggestions?.emptyReason === 'no_role_match' ? 'Catalog có tin tuyển dụng, nhưng chưa có tin phù hợp với nghề và kỹ năng của phân tích này.' : 'Hiện chưa có tin đủ điều kiện hiển thị trong catalog. Vui lòng quay lại sau.'}</p> :
               <div className="grid md:grid-cols-2 gap-3">
                 {companySuggestions.items.map(item => (
                   <article key={`${item.source}:${item.sourceJobId}`} className="bg-ns-card border border-ns rounded-xl p-5 space-y-2">
@@ -620,7 +621,9 @@ export default function AnalysisDetailPage() {
                     </h4>
                     <p className="text-ns-secondary text-sm">{item.company}{item.location ? ` · ${item.location}` : ''}</p>
                     <p className="text-ns-faint text-xs">Nguồn: {item.source} · {item.attribution}</p>
-                    <p className="text-ns-faint text-xs">Đăng: {item.postedAt ? new Date(item.postedAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'Chưa rõ'} · Hết hạn: {new Date(item.expiresAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })} · Xác minh: {new Date(item.verifiedAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</p>
+                    <p className="text-ns-secondary text-xs">{evidenceLabel(item)}</p>
+                    <p className="text-ns-faint text-xs">Đăng: {item.postedAt ? new Date(item.postedAt).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'Chưa rõ'} · {expiryLabel(item)}</p>
+                    <p className="text-ns-faint text-xs">{evidenceDates(item)}</p>
                     {item.skills.length > 0 && <ul className="flex flex-wrap gap-1" aria-label="Kỹ năng yêu cầu">{item.skills.map(skill => <li key={skill} className="rounded-full border border-ns px-2 py-0.5 text-xs text-ns-muted">{skill}</li>)}</ul>}
                     {item.description && <details className="text-ns-muted text-sm"><summary className="cursor-pointer">Mô tả công việc</summary><p className="mt-2 whitespace-pre-line break-words">{item.description}</p></details>}
                     <ul className="list-disc pl-5 text-ns-muted text-xs space-y-1">{item.why.map(reason => <li key={reason}>{reason}</li>)}</ul>
