@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
-import { ChevronLeft, ChevronRight, Quote, Star } from 'lucide-react'
-import AssetImage from './AssetImage'
+import { ChevronLeft, ChevronRight, Quote } from 'lucide-react'
 import { TESTIMONIALS, type Testimonial } from '../data/testimonials'
 import { getInitials } from '../lib/utils'
 
 const AUTO_MS = 5000
 const GAP_PX = 16
-const CARD_MIN_H = 340
+const CARD_MIN_H = 320
 
 function useVisibleCount() {
   const [visible, setVisible] = useState(3)
@@ -22,19 +21,18 @@ function useVisibleCount() {
   return visible
 }
 
-function StarRow({ rating }: { rating: number }) {
-  return (
-    <div className="flex items-center gap-0.5 shrink-0" aria-label={`${rating} trên 5 sao`}>
-      {Array.from({ length: 5 }, (_, i) => (
-        <Star
-          key={i}
-          size={14}
-          className={i < rating ? 'keep-accent text-amber-400 fill-amber-400' : 'text-ns-faint/40'}
-        />
-      ))}
-      <span className="text-ns-muted text-xs ml-1.5 font-medium">{rating}/5</span>
-    </div>
-  )
+function usePrefersReducedMotion() {
+  const [reduced, setReduced] = useState(false)
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const sync = () => setReduced(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
+
+  return reduced
 }
 
 function FeedbackCard({ item, widthPx }: { item: Testimonial; widthPx: number }) {
@@ -44,38 +42,49 @@ function FeedbackCard({ item, widthPx }: { item: Testimonial; widthPx: number })
       style={{ width: widthPx, minHeight: CARD_MIN_H, height: CARD_MIN_H }}
     >
       <div className="flex items-start gap-3 shrink-0">
-        <AssetImage
-          src={item.avatar}
-          alt={item.name}
-          className="w-12 h-12 rounded-full object-cover border-2 border-blue-500/20 shrink-0"
-          fallback={
-            <span className="w-12 h-12 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white text-sm font-bold">
-              {getInitials(item.name)}
-            </span>
-          }
-        />
+        <span
+          className="w-12 h-12 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white text-sm font-bold shrink-0"
+          aria-hidden
+        >
+          {getInitials(item.alias.replace(/\./g, ''))}
+        </span>
         <div className="min-w-0 flex-1">
-          <p className="text-ns-primary font-semibold text-sm leading-snug">{item.name}</p>
-          <p className="text-ns-faint text-[11px] leading-snug mt-0.5 min-h-[2.5rem]">{item.role}</p>
+          <p className="text-ns-primary font-semibold text-sm leading-snug">{item.persona}</p>
+          <span className="keep-accent inline-block mt-1.5 rounded-full bg-blue-500/10 border border-blue-500/20 px-2.5 py-0.5 text-[11px] font-medium text-blue-400">
+            {item.feature}
+          </span>
         </div>
         <Quote size={18} className="keep-accent text-blue-400/50 shrink-0" aria-hidden />
       </div>
       <p className="text-ns-secondary text-sm leading-relaxed flex-1 overflow-y-auto pr-0.5">{item.content}</p>
       <div className="flex items-center justify-between pt-3 border-t border-ns-sub gap-2 shrink-0">
-        <StarRow rating={item.rating} />
-        <time className="text-ns-faint text-[11px] shrink-0">{item.date}</time>
+        <span className="text-ns-faint text-[11px]">{item.alias}</span>
+        <span className="text-ns-faint text-[11px] uppercase tracking-wide">Minh họa</span>
       </div>
     </article>
   )
 }
 
-export default function FeedbackCarousel() {
+interface FeedbackCarouselProps {
+  eyebrow?: string
+  title?: string
+  subtitle?: string
+  className?: string
+}
+
+export default function FeedbackCarousel({
+  eyebrow = 'Phản hồi sau khi sử dụng',
+  title = 'Họ nói gì sau khi dùng NextStep AI?',
+  subtitle = 'Nhận xét minh họa dựa trên các tính năng hiện có của NextStep AI',
+  className = 'py-16 md:py-20',
+}: FeedbackCarouselProps) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const [index, setIndex] = useState(0)
   const [cardWidth, setCardWidth] = useState(0)
   const [paused, setPaused] = useState(false)
   const dragRef = useRef({ active: false, startX: 0, startIndex: 0, moved: false })
   const visibleCount = useVisibleCount()
+  const reducedMotion = usePrefersReducedMotion()
 
   const maxIndex = Math.max(0, TESTIMONIALS.length - visibleCount)
   const slideStep = cardWidth + GAP_PX
@@ -109,12 +118,12 @@ export default function FeedbackCarousel() {
   )
 
   useEffect(() => {
-    if (paused || maxIndex === 0) return
+    if (paused || reducedMotion || maxIndex === 0) return
     const timer = window.setInterval(() => {
       setIndex(prev => (prev >= maxIndex ? 0 : prev + 1))
     }, AUTO_MS)
     return () => window.clearInterval(timer)
-  }, [paused, maxIndex])
+  }, [paused, reducedMotion, maxIndex])
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     dragRef.current = { active: true, startX: e.clientX, startIndex: index, moved: false }
@@ -154,17 +163,17 @@ export default function FeedbackCarousel() {
   }
 
   return (
-    <section className="py-16 md:py-20">
+    <section className={className} aria-label={title}>
       <div className="max-w-6xl mx-auto px-6">
         <div className="text-center mb-10 animate-slide-up">
           <p className="text-blue-400 keep-accent text-sm font-semibold uppercase tracking-wider mb-2">
-            Phản hồi từ sinh viên
+            {eyebrow}
           </p>
           <h2 className="font-heading text-2xl md:text-3xl font-bold text-ns-primary mb-3">
-            Họ nói gì sau khi scan CV?
+            {title}
           </h2>
-          <p className="text-ns-muted text-sm md:text-[15px] max-w-5xl mx-auto px-2 md:whitespace-nowrap">
-            Sinh viên năm 3–4 và người đi thực tập chia sẻ trải nghiệm thật với NextStep AI
+          <p className="text-ns-muted text-sm md:text-[15px] max-w-3xl mx-auto px-2">
+            {subtitle}
           </p>
         </div>
 
