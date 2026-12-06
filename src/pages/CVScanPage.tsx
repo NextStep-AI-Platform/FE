@@ -14,6 +14,7 @@ import { createScan, runScan, pollScanUntilDone } from '../lib/api/scans'
 import { getJdAvailability, searchJds, type JdSuggestion } from '../lib/api/jdSuggestions'
 import { validateScanDocuments } from '../lib/cvJdMatch'
 import { isCvEmpty } from '../lib/cvStructured'
+import { clearCvBuilderDraft } from '../lib/cvBuilderDraft'
 import { ANALYSIS_PROGRESS_STEPS, getAnalysisStepStatus } from '../lib/analysisProgress'
 import { toMinExperienceMonths } from '../lib/experienceContract'
 import CvBuilderModal from '../components/cv-builder/CvBuilderModal'
@@ -475,7 +476,11 @@ export default function CVScanPage() {
                   structured={cv.structured}
                   templateId={cv.templateId}
                   onOpen={() => setBuilderOpen(true)}
-                  onClear={() => setCv(s => ({ ...s, structured: null }))}
+                  onClear={() => {
+                    if (!window.confirm('Bỏ CV đã tạo từ template? Nội dung và bản nháp sẽ bị xóa.')) return
+                    clearCvBuilderDraft()
+                    setCv(s => ({ ...s, structured: null }))
+                  }}
                 />
               ) : (
                 <FileOrTextBody

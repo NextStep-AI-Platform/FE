@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, Download, Loader2, Printer, RefreshCw, Sparkles } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AlertCircle, Check, Loader2, Redo2, RefreshCw, Sparkles, Undo2 } from 'lucide-react'
 import ChangeItem from './ChangeItem'
 import CvRenderer from '../cv-builder/CvRenderer'
 import CvForm from '../cv-builder/CvForm'
+import CvDownloadMenu from '../cv-builder/CvDownloadMenu'
+import { useCvHistory, useUndoShortcuts } from '../../hooks/useCvHistory'
+import { hasManualEdit } from '../../lib/cvEditing'
+import { atsLayoutName } from '../../lib/cvExportLayout'
 import { CV_TEMPLATES } from '../../data/cvTemplates'
 import { USE_API } from '../../lib/config'
 import { getCvRevision, prepareBuiltinCvExport, retryCvRevision, saveCvDraft } from '../../lib/api/cvRevision'
@@ -16,6 +20,12 @@ import type { CvDecision, CvRevisionResponse, CvStructured } from '../../types/c
 
 const POLL_MS = 3000
 const POLL_MAX_MS = 120_000
+const AUTOSAVE_MS = 2000
+
+/** Undo/redo covers the CV text and the accept/reject decisions together, so they never drift apart. */
+interface DraftState { cv: CvStructured | null; decisions: Record<string, CvDecision> }
+
+const safeGet = (doc: CvStructured, path: string): unknown => { try { return getPath(doc, path) } catch { return undefined } }
 
 export default function ImprovedCvTab({ analysisId, result, localRevision }: {
   analysisId: string
@@ -24,17 +34,22 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
 }) {
   const toast = useToast()
   const [data, setData] = useState<CvRevisionResponse | null>(USE_API ? null : localRevision ?? { status: 'unavailable' } as CvRevisionResponse)
-  const [decisions, setDecisions] = useState<Record<string, CvDecision>>(() =>
-    !USE_API && localRevision ? defaultDecisions(localRevision.changes) : {})
+  const history = useCvHistory<DraftState>(() => ({
+    cv: null, decisions: !USE_API && localRevision ? defaultDecisions(localRevision.changes) : {},
+  }))
+  const { cv: draftCv, decisions } = history.value
   const [templateId, setTemplateId] = useState<string | null>(localRevision?.templateId ?? null)
-  const [draftCv, setDraftCv] = useState<CvStructured | null>(null)
   const [draftVersion, setDraftVersion] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [autosaveFailed, setAutosaveFailed] = useState(false)
+  const [editTick, setEditTick] = useState(0)
   const [conflict, setConflict] = useState(false)
   const [editing, setEditing] = useState(false)
   const [loadError, setLoadError] = useState(false)
   const editCounter = useRef(0)
+  const editorScope = useRef<HTMLDivElement>(null)
+  const saveRef = useRef<(silent: boolean) => Promise<void>>(async () => {})
   const [reloadKey, setReloadKey] = useState(0)
   const [timedOut, setTimedOut] = useState(false)
   const [downloading, setDownloading] = useState(false)
@@ -66,10 +81,10 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
       setPrepared(null)
       setPreviewSeen(false)
       if (r.status === 'completed') {
-        setDecisions(r.decisions ?? {})
-        setDraftCv(normalizeCv(r.draftStructured ?? r.originalStructured))
+        history.reset({ cv: normalizeCv(r.draftStructured ?? r.originalStructured), decisions: r.decisions ?? {} })
         setDraftVersion(r.draftVersion ?? 0)
         setDirty(false)
+        setAutosaveFailed(false)
         setConflict(false)
       }
       if (r.status === 'pending') {
@@ -79,7 +94,34 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
     }
     load()
     return () => { ctrl.abort(); window.clearTimeout(timer) }
-  }, [analysisId, reloadKey])
+  }, [analysisId, reloadKey, history.reset])
+
+  const markDirty = useCallback(() => {
+    editCounter.current += 1
+    setEditTick(t => t + 1)
+    setDirty(true)
+    setAutosaveFailed(false)
+    setPrepared(null)
+    setPreviewSeen(false)
+  }, [])
+  const { canUndo, canRedo, undo: undoHistory, redo: redoHistory } = history
+  const undo = useCallback(() => { if (canUndo) { undoHistory(); markDirty() } }, [canUndo, undoHistory, markDirty])
+  const redo = useCallback(() => { if (canRedo) { redoHistory(); markDirty() } }, [canRedo, redoHistory, markDirty])
+  useUndoShortcuts(undo, redo, data?.status === 'completed', editorScope)
+
+  // Autosave 2s after the last edit; a failed save waits for the next edit (no retry loop).
+  useEffect(() => {
+    if (!USE_API || !dirty || conflict || saving || autosaveFailed) return
+    const t = window.setTimeout(() => void saveRef.current(true), AUTOSAVE_MS)
+    return () => window.clearTimeout(t)
+  }, [editTick, dirty, conflict, saving, autosaveFailed])
+
+  useEffect(() => {
+    if (!USE_API || !dirty) return
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
 
   const finalCv = useMemo(
     () => USE_API ? draftCv : (data?.originalStructured ? applyChanges(data.originalStructured, data.changes, decisions) : null),
@@ -149,50 +191,71 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
     )
   }
 
-  const markDirty = () => {
-    editCounter.current += 1
-    setDirty(true)
-    setPrepared(null)
-    setPreviewSeen(false)
+  /** Values a suggestion may have written at this path (AI text or the user's edited suggestion). */
+  const writtenAt = (path: string) => data.changes
+    .filter(c => c.path === path)
+    .flatMap(c => [c.after, decisions[c.id]?.value].filter(v => v !== undefined && v !== null))
+  /** Field was edited by hand in "Sửa toàn bộ CV": applying a suggestion would overwrite that. */
+  const manuallyEdited = (path: string) => {
+    if (!USE_API || !draftCv || !data.originalStructured) return false
+    const current = safeGet(draftCv, path)
+    return current !== undefined && hasManualEdit(current, safeGet(data.originalStructured, path), writtenAt(path))
   }
+  const confirmOverwrite = (count = 1) => window.confirm(count > 1
+    ? `${count} mục bạn đã sửa tay sẽ bị ghi đè bởi đề xuất của AI. Tiếp tục?`
+    : 'Bạn đã sửa tay nội dung này. Áp dụng lựa chọn sẽ ghi đè phần đã sửa. Tiếp tục?')
+
   const decide = (cid: string, d: CvDecision) => {
-    setDecisions(s => ({ ...s, [cid]: d }))
-    if (USE_API && data.originalStructured) {
-      const change = data.changes.find(c => c.id === cid)
-      if (change) setDraftCv(current => {
-        const base = current ?? data.originalStructured!
-        if (d.state !== 'rejected') return applyChanges(base, [change], { [cid]: d })
-        const next = structuredClone(base)
-        try { setPath(next, change.path, getPath(data.originalStructured!, change.path)) } catch { /* stale path */ }
-        return next
-      })
-    }
+    const change = data.changes.find(c => c.id === cid)
+    if (change && manuallyEdited(change.path) && !confirmOverwrite()) return
+    const original = data.originalStructured
+    history.set(s => {
+      const nextDecisions = { ...s.decisions, [cid]: d }
+      if (!USE_API || !original || !change) return { ...s, decisions: nextDecisions }
+      const base = s.cv ?? original
+      if (d.state !== 'rejected') return { cv: applyChanges(base, [change], { [cid]: d }), decisions: nextDecisions }
+      const next = structuredClone(base)
+      try { setPath(next, change.path, getPath(original, change.path)) } catch { /* stale path */ }
+      return { cv: next, decisions: nextDecisions }
+    }, { step: true })
     markDirty()
   }
   const acceptSafe = () => {
-    const next = { ...defaultDecisions(data.changes), ...decisions }
-    setDecisions(next)
-    if (USE_API && data.originalStructured) setDraftCv(current => applyChanges(current ?? data.originalStructured!, data.changes, next))
+    const pending = data.changes.filter(c => !c.needsUserConfirmation && !decisions[c.id])
+    const edited = pending.filter(c => manuallyEdited(c.path)).length
+    if (edited && !confirmOverwrite(edited)) return
+    const original = data.originalStructured
+    history.set(s => {
+      const next = { ...defaultDecisions(data.changes), ...s.decisions }
+      const cv = USE_API && original ? applyChanges(s.cv ?? original, pending, next) : s.cv
+      return { cv, decisions: next }
+    }, { step: true })
     markDirty()
   }
-  const saveDraft = async () => {
+  const saveDraft = async (silent = false) => {
     if (!draftCv || !templateId || saving || conflict) return
     const sequence = editCounter.current
     setSaving(true)
     try {
       const saved = await saveCvDraft(analysisId, draftCv, decisions, templateId, draftVersion)
       setDraftVersion(saved.draftVersion)
-      setPrepared(null)
-      setPreviewSeen(false)
-      if (editCounter.current === sequence) setDirty(false)
-      toast.success('Đã lưu CV', 'Bản nháp đã được lưu trên máy chủ.')
+      if (editCounter.current === sequence) {
+        setDirty(false)
+        setPrepared(null)
+        setPreviewSeen(false)
+      }
+      if (!silent) toast.success('Đã lưu CV', 'Bản nháp đã được lưu trên máy chủ.')
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
         setConflict(true)
         toast.error('Bản nháp đã thay đổi', 'Tải lại để xem bản mới nhất trước khi sửa tiếp.')
-      } else toast.error('Chưa lưu được CV', 'Vui lòng thử lại.')
+      } else {
+        setAutosaveFailed(true)
+        if (!silent) toast.error('Chưa lưu được CV', 'Vui lòng thử lại.')
+      }
     } finally { setSaving(false) }
   }
+  saveRef.current = saveDraft
   const before = data.originalStructured ? keywordCoverage(data.originalStructured, keywords) : null
   const after = finalCv ? keywordCoverage(finalCv, keywords) : null
   const acceptedCount = Object.values(decisions).filter(d => d.state !== 'rejected').length
@@ -202,13 +265,21 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
     return d && d.state !== 'rejected' && hasPlaceholder(d.state === 'edited' ? d.value : c.after)
   })
 
+  const saveStatus = conflict ? { text: 'Bản nháp đã đổi ở nơi khác', tone: 'text-orange-500' }
+    : saving ? { text: 'Đang lưu…', tone: 'text-ns-faint' }
+      : dirty ? { text: autosaveFailed ? 'Chưa lưu được' : 'Chưa lưu · tự lưu sau 2 giây', tone: autosaveFailed ? 'text-red-400' : 'text-amber-500' }
+        : draftVersion > 0 ? { text: `Đã lưu · v${draftVersion}`, tone: 'text-green-500' } : null
+  const exportBlocked = !USE_API ? 'Xuất file ATS cần kết nối máy chủ.'
+    : conflict ? 'Bản nháp đã thay đổi ở nơi khác. Tải bản mới nhất trước khi xuất.'
+      : dirty || saving ? 'Đang chờ lưu bản nháp, thử lại sau vài giây.'
+        : draftVersion === 0 ? 'Lưu bản nháp ít nhất một lần trước khi xuất file ATS.'
+          : !templateId ? 'Chọn mẫu CV trước khi xuất.' : ''
+  const saveDisabled = saving || conflict || (!dirty && draftVersion > 0)
+
   const prepareExport = async () => {
-    if (!USE_API) { toast.info('Chế độ demo', 'Xuất file cần kết nối API.'); return }
+    if (exportBlocked || !templateId) { toast.error('Chưa thể xuất', exportBlocked); return }
     setDownloading(true)
     try {
-      if (dirty || conflict || draftVersion === 0 || !templateId) {
-        toast.error('Chưa thể xuất', 'Hãy lưu bản nháp trước khi xem file xuất.'); return
-      }
       const artifact = await prepareBuiltinCvExport(analysisId, templateId, draftVersion, exportFormat)
       setPrepared(artifact)
       setPreviewSeen(false)
@@ -216,6 +287,8 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
       if (e instanceof ApiError && e.code === 'DRAFT_VERSION_CONFLICT') {
         setConflict(true)
         toast.error('Bản nháp đã thay đổi', 'Tải lại bản mới nhất trước khi xuất file.')
+      } else if (e instanceof ApiError && e.code === 'TEMPLATE_NOT_EXPORTABLE') {
+        toast.error('Mẫu này chưa xuất được file ATS', 'Hãy dùng "PDF đúng mẫu" hoặc chọn mẫu khác.')
       } else toast.error('Không tạo được file', 'Vui lòng thử lại sau.')
     } finally {
       setDownloading(false)
@@ -232,40 +305,58 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
+  const preview = finalCv && <CvRenderer cv={finalCv} templateId={templateId} highlightPaths={appliedPaths} />
+  const iconBtn = 'p-1.5 rounded-lg border border-ns text-ns-secondary hover:bg-ns-raised cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed'
+
   return (
-    <div className="grid lg:grid-cols-[1fr_360px] gap-6">
-      <div className="min-w-0 space-y-3">
-        <div className="bg-ns-card border border-ns rounded-xl p-3 flex flex-wrap items-center gap-2 no-print">
-          <select value={templateId ?? 'ats-classic'} onChange={e => { setTemplateId(e.target.value); markDirty() }}
-            className="input-field text-xs py-1.5 !w-auto cursor-pointer" aria-label="Mẫu CV">
-            {CV_TEMPLATES.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
-          {USE_API && <button type="button" onClick={() => setEditing(value => !value)} className="text-xs px-3 py-1.5 rounded-lg border border-ns text-ns-secondary">
-            {editing ? 'Xem bản nháp' : 'Sửa toàn bộ CV'}
-          </button>}
-          {USE_API && <button type="button" onClick={() => void saveDraft()} disabled={!dirty || saving || conflict}
-            className="text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white disabled:opacity-50">{saving ? 'Đang lưu…' : 'Lưu bản nháp'}</button>}
-          {conflict && <button type="button" onClick={() => setReloadKey(k => k + 1)} className="text-xs text-orange-500 underline">Tải bản mới nhất</button>}
-          {USE_API && <select value={exportFormat} onChange={e => { setExportFormat(e.target.value as CvExportFormat); setPrepared(null); setPreviewSeen(false) }}
-            className="input-field text-xs py-1.5 !w-auto" aria-label="Định dạng file xuất">
-            <option value="docx">DOCX</option><option value="pdf">PDF</option>
-          </select>}
-          <button type="button" onClick={prepareExport} disabled={downloading || (USE_API && (dirty || conflict || draftVersion === 0))}
-            className="text-xs px-3 py-1.5 rounded-lg border border-ns text-ns-secondary hover:bg-ns-raised inline-flex items-center gap-1 cursor-pointer disabled:opacity-50">
-            {downloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Tạo file & xem trước
-          </button>
-          {!USE_API && <button type="button" onClick={() => window.print()}
-            className="text-xs px-3 py-1.5 rounded-lg border border-ns text-ns-secondary hover:bg-ns-raised inline-flex items-center gap-1 cursor-pointer">
-            <Printer size={13} /> In / Lưu PDF
-          </button>}
-          {before && after && before.total > 0 && (
-            <span className="ml-auto text-xs text-ns-muted">
-              Từ khóa JD: <b className="text-ns-secondary">{before.hit}/{before.total}</b> → <b className="text-green-500">{after.hit}/{after.total}</b>
-            </span>
-          )}
+    <div className={editing ? 'space-y-3' : 'grid lg:grid-cols-[1fr_360px] gap-6'}>
+      <div ref={editorScope} className="min-w-0 space-y-3">
+        <div className="bg-ns-card border border-ns rounded-xl p-3 space-y-2 no-print">
+          <div className="flex flex-wrap items-center gap-2">
+            <select value={templateId ?? 'ats-classic'} onChange={e => { setTemplateId(e.target.value); markDirty() }}
+              className="input-field text-xs py-1.5 !w-auto cursor-pointer" aria-label="Mẫu CV">
+              {CV_TEMPLATES.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+            {USE_API && <button type="button" onClick={() => setEditing(value => !value)} aria-pressed={editing}
+              className="text-xs px-3 py-1.5 rounded-lg border border-ns text-ns-secondary hover:bg-ns-raised cursor-pointer">
+              {editing ? 'Xong, xem đề xuất' : 'Sửa toàn bộ CV'}
+            </button>}
+            <button type="button" onClick={undo} disabled={!canUndo} aria-label="Hoàn tác" title="Hoàn tác (Ctrl+Z)" className={iconBtn}><Undo2 size={14} /></button>
+            <button type="button" onClick={redo} disabled={!canRedo} aria-label="Làm lại" title="Làm lại (Ctrl+Shift+Z)" className={iconBtn}><Redo2 size={14} /></button>
+            {USE_API && <button type="button" onClick={() => void saveDraft()} disabled={saveDisabled}
+              className="text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed">{saving ? 'Đang lưu…' : 'Lưu ngay'}</button>}
+            {USE_API && saveStatus && (
+              <span className={`text-xs inline-flex items-center gap-1 ${saveStatus.tone}`} role="status" aria-live="polite">
+                {!dirty && !saving && !conflict && <Check size={12} />}{saveStatus.text}
+              </span>
+            )}
+            {conflict && <button type="button" onClick={() => setReloadKey(k => k + 1)} className="text-xs text-orange-500 underline cursor-pointer">Tải bản mới nhất</button>}
+            {autosaveFailed && !conflict && <button type="button" onClick={() => void saveDraft()} className="text-xs text-red-400 underline cursor-pointer">Thử lưu lại</button>}
+            {before && after && before.total > 0 && (
+              <span className="ml-auto text-xs text-ns-muted">
+                Từ khóa JD: <b className="text-ns-secondary">{before.hit}/{before.total}</b> → <b className="text-green-500">{after.hit}/{after.total}</b>
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-ns">
+            <CvDownloadMenu cv={finalCv} templateId={templateId} align="left"
+              disabledReason={finalCv ? undefined : 'Chưa có nội dung CV'}
+              extra={{
+                label: `${exportFormat.toUpperCase()} chuẩn ATS`,
+                description: `Bố cục ${atsLayoutName(templateId)}, không ảnh/màu, dễ đọc bởi hệ thống tuyển dụng. Xem trước rồi tải.`,
+                disabledReason: exportBlocked || undefined,
+                onSelect: () => void prepareExport(),
+              }} />
+            {USE_API && <select value={exportFormat} onChange={e => { setExportFormat(e.target.value as CvExportFormat); setPrepared(null); setPreviewSeen(false) }}
+              className="input-field text-xs py-1.5 !w-auto" aria-label="Định dạng file ATS">
+              <option value="docx">ATS: DOCX</option><option value="pdf">ATS: PDF</option>
+            </select>}
+            {downloading && <span className="text-xs text-ns-faint inline-flex items-center gap-1"><Loader2 size={12} className="animate-spin" /> Đang tạo file ATS…</span>}
+            {USE_API && exportBlocked && <span className="text-xs text-ns-faint">{exportBlocked}</span>}
+          </div>
         </div>
         {USE_API && prepared && previewUrl && <div className="bg-ns-card border border-ns rounded-xl p-4 space-y-3 no-print">
-          <p className="text-ns-primary text-sm font-medium">Xem trước PDF từ chính file xuất · bản nháp v{prepared.manifest.draftVersion}</p>
+          <p className="text-ns-primary text-sm font-medium">Xem trước PDF từ chính file xuất · bản nháp v{prepared.manifest.draftVersion} · bố cục ATS {atsLayoutName(prepared.manifest.templateId)}</p>
           <iframe title="Xem trước CV xuất" src={previewUrl} className="w-full h-[65vh] bg-white rounded-lg" />
           <a href={previewUrl} target="_blank" rel="noopener noreferrer" className="text-blue-400 text-xs underline">Mở bản xem trước trong tab mới</a>
           <label className="flex gap-2 items-center text-sm text-ns-secondary">
@@ -276,16 +367,25 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
             className="btn-primary text-sm disabled:opacity-50">
             Tải {prepared.manifest.format.toUpperCase()} đã xem trước
           </button>
+          {!previewSeen && <p className="text-xs text-ns-faint">Đánh dấu “Tôi đã xem bản PDF này” để tải file.</p>}
         </div>}
-        {USE_API && !editing && !prepared && <p className="text-xs text-ns-faint">Hình CV dưới đây là bản nháp trên trình duyệt. Chọn “Tạo file & xem trước” để xem PDF từ file sẽ tải.</p>}
         {unresolved && (
           <p className="text-xs text-orange-500 flex items-center gap-1"><AlertCircle size={13} /> Còn nội dung "[Bổ sung nếu có...]" chưa sửa. Dòng đó sẽ bị bỏ khi tải về.</p>
         )}
-        {editing && draftCv ? <CvForm value={draftCv} onChange={cv => { setDraftCv(cv); markDirty() }} /> :
-          finalCv && <CvRenderer cv={finalCv} templateId={templateId} highlightPaths={appliedPaths} />}
+        {editing && draftCv ? (
+          <>
+            <p className="text-xs text-ns-faint">Đề xuất của AI tạm ẩn khi sửa toàn bộ CV. Thay đổi được tự lưu.</p>
+            <div className="grid xl:grid-cols-2 gap-4 items-start">
+              <div className="min-w-0">
+                <CvForm value={draftCv} onChange={cv => { history.set(s => ({ ...s, cv })); markDirty() }} />
+              </div>
+              <div className="hidden xl:block min-w-0 sticky top-4 max-h-[calc(100vh-2rem)] overflow-y-auto">{preview}</div>
+            </div>
+          </>
+        ) : preview}
       </div>
 
-      <aside className="space-y-3 lg:max-h-[85vh] lg:overflow-y-auto lg:pr-1 no-print">
+      {!editing &&      <aside className="space-y-3 lg:max-h-[85vh] lg:overflow-y-auto lg:pr-1 no-print">
         <div className="bg-ns-card border border-ns rounded-xl p-3">
           <p className="text-ns-primary text-sm font-medium">{data.changes.length} đề xuất chỉnh sửa</p>
           <p className="text-ns-faint text-xs mt-0.5">
@@ -309,7 +409,7 @@ export default function ImprovedCvTab({ analysisId, result, localRevision }: {
             </ul>
           </div>
         )}
-      </aside>
+      </aside>}
     </div>
   )
 }
